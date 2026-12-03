@@ -251,7 +251,11 @@ fi
 	fi
 	if [[ "$sampling" == cram ]]; then
 		w="$(sed -n 's/^windows\t//p' "$work/${accessions[0]}.cram.tsv")"
-		printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs over chr1-22 of each run's submitted CRAM (illumina_sample_cram.sh; sampling_ACCESSION.tsv)"
+		if [[ -n "$pooled" ]]; then
+			printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs over chr1-22 of each run's submitted CRAM (illumina_sample_cram.sh; sampling_ACCESSION.tsv)"
+		else
+			printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs over chr1-22 of the run's submitted CRAM (illumina_sample_cram.sh; sampling_${accessions[0]}.tsv)"
+		fi
 	fi
 	printf 'pairs\t%s\n' "$(($(wc -l <"$r1") / 4))"
 	printf 'results\t%s\n' "$results"

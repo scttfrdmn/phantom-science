@@ -164,20 +164,44 @@ def fit_curve(cycles, fracs, weights):
                 atb[i] += w * h[i] * y
                 for j in range(n):
                     ata[i][j] += w * h[i] * h[j]
-    return solve(ata, atb)
+    # Knots no cycle reaches (those before the first cycle after a head,
+    # #39) take the value of the first knot that one reaches; the model
+    # draws the head's cycles from their own distributions.
+    first = next(i for i in range(n) if ata[i][i])
+    if first == 0:
+        return solve(ata, atb)
+    vals = solve([row[first:] for row in ata[first:]], atb[first:])
+    return [vals[0]] * first + vals
 
 
-def em(rows, lam, k_classes, iters=400):
+M_FLOOR = 1e-300  # the least class multiplier of a bin (em)
+
+
+def em(rows, lam, k_classes, iters=400, top=None):
     """Poisson-mixture EM over rows of (counts tuple, reads).
 
     log P(counts | k) = sum_b x_b log(m_kb lam_b) - m_kb lam_b - log x_b!;
     the last term is the same for every class, so the posteriors leave it
-    out and the log-likelihood adds it once per row."""
+    out and the log-likelihood adds it once per row.
+
+    The multipliers start on a log grid of overall quality from 0.2 to 20
+    times the mean. Where reads are mostly lower bins (HiSeq X read 2 has
+    about 60 lower-bin calls in 151) no read holds 20 times the mean, and
+    the top class gets no read at double precision; the fit then starts
+    again with the grid topped at the largest multiplier a read has (top).
+    A class none of whose reads has a call in a bin at double precision (a
+    rare bin, as HiSeq X's Q7, in the best class) keeps the multiplier
+    M_FLOOR there, not 0, so that its log stays finite. The runs whose
+    classes all get reads from the first grid and calls in every bin fit as
+    before."""
     tot = sum(n for _, n in rows)
     nb = len(lam)
     # initialise multipliers on a log grid of overall quality
     w = [1.0 / k_classes] * k_classes
-    m = [[0.2 * 100 ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
+    if top is None:
+        m = [[0.2 * 100 ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
+    else:
+        m = [[0.2 * (top / 0.2) ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
     lfact = [sum(math.lgamma(x + 1) for x in counts) for counts, _ in rows]
     ll = None
     for _ in range(iters):
@@ -200,7 +224,13 @@ def em(rows, lam, k_classes, iters=400):
                     if x:
                         snk[b] += r * x
         w = [s / tot for s in sw]
-        m = [[sn[k][b] / (sw[k] * lam[b]) if sw[k] else m[k][b] for b in range(nb)] for k in range(k_classes)]
+        if not all(w):
+            if top is not None:
+                raise SystemExit(f"read classes: a class gets no read even with the grid topped at {top:.3g} times the mean")
+            top = max(sum(counts) for counts, _ in rows) / sum(lam)
+            print(f"read classes: class {w.index(0.0)} of the first grid gets no read; grid topped at {top:.3g} times the mean", file=sys.stderr)
+            return em(rows, lam, k_classes, iters, top)
+        m = [[max(sn[k][b] / (sw[k] * lam[b]), M_FLOOR) if sw[k] else m[k][b] for b in range(nb)] for k in range(k_classes)]
     order = sorted(range(k_classes), key=lambda k: sum(m[k]))
     return [w[k] for k in order], [m[k] for k in order], ll
 
@@ -214,8 +244,10 @@ def class_target(m_k, curves, c):
     return v
 
 
-def self_transition(w, m, curves, rho):
-    """Model P(b at c+1 | b at c) for the lower bins, pooled over cycles.
+def self_transition(w, m, curves, rho, head=0):
+    """Model P(b at c+1 | b at c) for the lower bins, pooled over cycles
+    from the first cycle after the head (0-based cycle head, which is drawn
+    afresh) on.
 
     With stickiness rho_b a cycle keeps a lower bin b with probability rho_b
     and otherwise draws from nu(b) = pi(b) (1 - rho_b) / (1 - sum rho pi),
@@ -225,7 +257,7 @@ def self_transition(w, m, curves, rho):
     L = len(curves[0])
     num, den = [0.0] * nb, [0.0] * nb
     for k, wk in enumerate(w):
-        for c in range(L - 1):
+        for c in range(head, L - 1):
             p0 = class_target(m[k], curves, c)
             p1 = class_target(m[k], curves, c + 1)
             z = 1
@@ -238,7 +270,7 @@ def self_transition(w, m, curves, rho):
     return [num[i] / den[i] for i in range(nb)]
 
 
-def fit_stickiness(w, m, curves, real):
+def fit_stickiness(w, m, curves, real, head=0):
     nb = len(curves)
     rho = [0.0] * nb
     for _ in range(4):
@@ -248,7 +280,7 @@ def fit_stickiness(w, m, curves, real):
                 mid = (lo + hi) / 2
                 r = rho[:]
                 r[i] = mid
-                if self_transition(w, m, curves, r)[i] < real[i]:
+                if self_transition(w, m, curves, r, head)[i] < real[i]:
                     lo = mid
                 else:
                     hi = mid
@@ -421,6 +453,24 @@ def context_summary(d, lower):
             f.write("\t".join(str(v) for v in r) + "\n")
 
 
+def head_cycles(rows, top):
+    """The head of one mate's rows of cycle_quals.tsv: the number of
+    leading cycles at which the top value is never written (#39; as
+    illumina_stats.py head_length). HiSeq X writes no Q42 in cycles 1-5
+    (seven runs; cycle 1 is at most Q32 in all but about 1 read in
+    100,000); NovaSeq 6000 has no head. The model draws the head cycles
+    from their measured
+    distributions (QualityParams.Head), whatever the read's class and
+    context; the curves, read classes, stickiness and context factors are
+    fitted to the cycles after it."""
+    h = 0
+    for r in sorted(rows, key=lambda r: int(r["cycle"])):
+        if int(r.get(f"Q{top}") or 0):
+            break
+        h += 1
+    return h
+
+
 def main(d, go_path=None):
     cyc = read_tsv(os.path.join(d, "cycle_quals.tsv"))
     comp = read_tsv(os.path.join(d, "read_composition.tsv"))
@@ -437,8 +487,17 @@ def main(d, go_path=None):
     for mate in ("1", "2"):
         rows = [r for r in cyc if r["mate"] == mate]
         L = max(int(r["cycle"]) for r in rows)
-        body = [r for r in rows if int(r["cycle"]) < L]
+        H = head_cycles(rows, top)
+        if H >= L - 1:
+            raise SystemExit(f"{d}: mate {mate}: the top value Q{top} first appears at cycle {H + 1} of {L}")
+        body = [r for r in rows if H < int(r["cycle"]) < L]
         last = [r for r in rows if int(r["cycle"]) == L][0]
+        if H:
+            print(f"mate {mate}: head of {H} cycles without Q{top}, drawn from their measured distributions", file=sys.stderr)
+            out.append(("head_cycles", mate, 0, H))
+            for r in sorted(rows, key=lambda r: int(r["cycle"]))[:H]:
+                for q in [nocall] + lower + [top]:
+                    out.append((f"head_q{q}", mate, int(r["cycle"]), int(r.get(f"Q{q}") or 0) / int(r["bases"])))
         lam, curves = [], []
         for q in lower:
             col = f"Q{q}"
@@ -454,7 +513,8 @@ def main(d, go_path=None):
             curves.append([interp(c, KNOTS, vals) for c in range(1, L)] + [final * interp(L, KNOTS, vals)])
             # the mean count per read (the reads' sum of the per-cycle
             # fractions; so for pooled runs of different lengths, #36)
-            lam.append(sum(int(r.get(col) or 0) for r in rows) / max(int(r["bases"]) for r in rows))
+            # after the head, as read_composition.tsv counts them
+            lam.append(sum(int(r.get(col) or 0) for r in rows if int(r["cycle"]) > H) / max(int(r["bases"]) for r in rows))
         crow = {}
         for r in comp:
             if r["mate"] != mate:
@@ -471,10 +531,11 @@ def main(d, go_path=None):
             out.append(("class_weight", mate, k, w[k]))
             for i, q in enumerate(lower):
                 out.append((f"class_mult_q{q}", mate, k, m[k][i]))
-        # measured P(b at c+1 | b at c), pooled over cycles
+        # measured P(b at c+1 | b at c), pooled over the cycles c after the
+        # head (cycle H + 1, the first after it, is drawn afresh)
         same, frm = [0] * nb, [0] * nb
         for r in trans:
-            if r["mate"] != mate:
+            if r["mate"] != mate or int(r["cycle"]) <= H:
                 continue
             a, b, n = int(r["from"]), int(r["to"]), int(r["count"])
             for i, q in enumerate(lower):
@@ -482,10 +543,10 @@ def main(d, go_path=None):
                     frm[i] += n
                     same[i] += n * (b == q)
         real = [same[i] / frm[i] for i in range(nb)]
-        rho = fit_stickiness(w, m, curves, real)
+        rho = fit_stickiness(w, m, curves, real, H)
         for i, q in enumerate(lower):
             out.append((f"stick_q{q}", mate, 0, rho[i]))
-        model = self_transition(w, m, curves, rho)
+        model = self_transition(w, m, curves, rho, H)
         for i, q in enumerate(lower):
             print(f"mate {mate}: P(Q{q}|Q{q}) measured {real[i]:.4f}, model {model[i]:.4f}", file=sys.stderr)
 
@@ -638,7 +699,8 @@ def go_source(out, info, bins):
         # #39: reads not the run's first pairs (illumina_sample_cram.sh)
         about[0] = about[0].replace("the first ", "")
         about[1] = about[1].replace("the first ", "")
-        about.insert(len(about) - 1, f"// {info['sampling']};")
+        about[-1] = about[-1].removesuffix("; see") + ":"
+        about += [f"// {info['sampling']}; see"]
     lines = [
         "// Code generated by scripts/acceptance/calibrate/illumina/fit_illumina.py; DO NOT EDIT.",
         "",
@@ -683,6 +745,11 @@ def go_source(out, info, bins):
         final = [i for (p, m, i) in P if p == f"final_factor_q{lower[0]}" and m == mate][0]
         lines.append(f"	Read{mate}: QualityParams{{")
         lines.append(f"		Bins: {gobins},")
+        if ("head_cycles", mate, "0") in P:
+            lines.append("		Head: [][]float64{")
+            for c in range(1, int(P[("head_cycles", mate, "0")]) + 1):
+                lines.append("			{" + ", ".join(g(f"head_q{q}", mate, c) for q in [nocall] + lower + [top]) + f"}}, // cycle {c}")
+            lines.append("		},")
         lines.append("		Knots: []int{" + ", ".join(str(k) for k in KNOTS) + "},")
         lines.append("		Frac: [][]float64{")
         for q in lower:

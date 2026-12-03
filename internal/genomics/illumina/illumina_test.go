@@ -148,6 +148,9 @@ func TestProfile_ValidateRejects(t *testing.T) {
 		"error curves":          func(p *Profile) { p.Errors.Lower = p.Errors.Lower[:1] },
 		"indel quality weights": func(p *Profile) { p.Indels.InsQual = p.Indels.InsQual[:3] },
 		"run fractions":         func(p *Profile) { p.Stats.FracLower = p.Stats.FracLower[:1] },
+		"head values":           func(p *Profile) { p.Read1.Head = [][]float64{{0, 1}} },
+		"head negative":         func(p *Profile) { p.Read2.Head = [][]float64{{0, 1.5, -0.5, 0}} },
+		"head sum":              func(p *Profile) { p.Read1.Head = [][]float64{{0, 0.5, 0.4, 0}} },
 	} {
 		p := profilePOOLED
 		mutate(&p)
@@ -158,7 +161,9 @@ func TestProfile_ValidateRejects(t *testing.T) {
 }
 
 // Each profile writes only its run's measured quality values, for any read
-// length, with and without a sequence; the chain reproduces from the seed.
+// length, with and without a sequence, and at a head cycle only the values
+// the run writes there (never the top bin); the chain reproduces from the
+// seed.
 func TestQualities_AlphabetAndDeterminism(t *testing.T) {
 	for _, pr := range profiles {
 		r, sr := newRand(1), newRand(2)
@@ -170,9 +175,13 @@ func TestQualities_AlphabetAndDeterminism(t *testing.T) {
 						if len(q) != n {
 							t.Fatalf("%s n=%d: %d qualities", pr.Name, n, len(q))
 						}
-						for _, v := range q {
-							if binIn(pr.Bins(), v) < 0 {
+						for c, v := range q {
+							i := binIn(pr.Bins(), v)
+							if i < 0 {
 								t.Fatalf("%s: quality %d is not one of the run's values %v", pr.Name, v, pr.Bins())
+							}
+							if c < len(p.Head) && p.Head[c][i] == 0 {
+								t.Fatalf("%s read %d cycle %d: quality %d, which the run never writes there", pr.Name, m, c+1, v)
 							}
 						}
 					}
@@ -190,7 +199,7 @@ func TestQualities_AlphabetAndDeterminism(t *testing.T) {
 type genStats struct {
 	reads     int
 	perCycle  [][]int // bin counts per cycle
-	lowCounts []int   // reads by number of bases below the top bin
+	lowCounts []int   // reads by number of bases below the top bin after the head
 	from      []int   // transitions out of each bin
 	same      []int   // transitions into the same bin
 	sum       float64 // sum of Phred values
@@ -220,7 +229,7 @@ func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Ran
 			i := binIn(p.Bins, v)
 			s.perCycle[c][i]++
 			s.sum += float64(v)
-			if v != top {
+			if v != top && c >= len(p.Head) {
 				low++
 			}
 			if c > 0 {
@@ -234,6 +243,54 @@ func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Ran
 		s.lowCounts[low]++
 	}
 	return s
+}
+
+// headParams is the default read-2 model with a two-cycle head that never
+// writes the top bin (Q37), as HiSeq X's first cycles never write Q42.
+func headParams() QualityParams {
+	p := Read2
+	p.Head = [][]float64{{0.002, 0.03, 0.968, 0}, {0, 0.02, 0.98, 0}}
+	return p
+}
+
+// The head cycles (#39) are drawn from their measured distributions alone
+// (within 4σ of the binomial error, for any sequence) and never write a
+// value of probability 0 there; the cycles after the head have the model's
+// distribution, the first drawn afresh; the head is part of Validate.
+func TestQualities_Head(t *testing.T) {
+	p := headParams()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	const reads, n = 50000, 151
+	r, sr := newRand(41), newRand(42)
+	counts := make([][]int, n)
+	for c := range counts {
+		counts[c] = make([]int, len(p.Bins))
+	}
+	for range reads {
+		for c, v := range p.QualitiesFor(r, identitySeq(sr, n)) {
+			counts[c][binIn(p.Bins, v)]++
+		}
+	}
+	for c := range n {
+		want := p.Target(c, n)
+		if c < len(p.Head) && counts[c][len(p.Bins)-1] > 0 {
+			t.Errorf("head cycle %d: %d reads with Q%d, which the head never writes", c+1, counts[c][len(p.Bins)-1], p.Bins[len(p.Bins)-1])
+		}
+		for i, w := range want {
+			got := float64(counts[c][i]) / reads
+			if c < len(p.Head) && math.Abs(w-p.Head[c][i]) > 1e-12 {
+				t.Errorf("cycle %d: Target %v, head %v", c+1, want, p.Head[c])
+			}
+			if math.Abs(got-w) > 4*math.Sqrt(w*(1-w)/reads)+0.002 {
+				t.Errorf("cycle %d: P(Q%d) = %.4f, target %.4f", c+1, p.Bins[i], got, w)
+			}
+		}
+	}
+	if !bytes.Equal(p.Qualities(newRand(5), n), p.Qualities(newRand(5), n)) {
+		t.Error("same seed gave different qualities")
+	}
 }
 
 // The generated per-cycle bin frequencies match Target(c, n) within the

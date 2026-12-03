@@ -690,16 +690,29 @@ loop:
 // errors edits: each inserted base's from InsQual and the bases either side
 // of a deletion from DelQual, one value from r each.
 func (m *IndelModel) Qualities(r *rand.Rand, qual []byte, edits []Indel) {
+	m.QualitiesAfter(r, qual, edits, 0)
+}
+
+// QualitiesAfter is Qualities for a read whose first head cycles are its
+// quality model's head (QualityParams.Head, #39): their qualities, drawn
+// from the head's measured distributions, are kept (a value is still drawn
+// from r for each), so that an indel error there does not write a value
+// the run never writes at that cycle (HiSeq X's Q42 in cycles 1-5).
+func (m *IndelModel) QualitiesAfter(r *rand.Rand, qual []byte, edits []Indel, head int) {
 	for _, e := range edits {
 		if e.Insertion {
 			for c := e.Cycle; c < e.Cycle+e.Len && c < len(qual); c++ {
-				qual[c] = m.bins[pick(m.p.InsQual, r.Float64())]
+				if v := m.bins[pick(m.p.InsQual, r.Float64())]; c >= head {
+					qual[c] = v
+				}
 			}
 			continue
 		}
 		for _, c := range [2]int{e.Cycle - 1, e.Cycle} {
 			if c >= 0 && c < len(qual) {
-				qual[c] = m.bins[pick(m.p.DelQual, r.Float64())]
+				if v := m.bins[pick(m.p.DelQual, r.Float64())]; c >= head {
+					qual[c] = v
+				}
 			}
 		}
 	}

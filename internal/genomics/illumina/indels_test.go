@@ -602,3 +602,32 @@ func TestIndelModel_Deterministic(t *testing.T) {
 		}
 	}
 }
+
+// QualitiesAfter keeps the qualities of the head cycles (#39) and redraws
+// the others as Qualities does, from the same draws of r.
+func TestIndelModel_QualitiesAfterKeepsHead(t *testing.T) {
+	m := NewIndelModel(testIndels, NovaSeqBins)
+	edits := []Indel{{Pos: 1, Cycle: 1, Len: 2, Insertion: true}, {Pos: 4, Cycle: 4, Len: 1}, {Pos: 30, Cycle: 30, Len: 1}}
+	for s := range uint64(200) {
+		// 99 marks the head cycles' qualities (not a bin)
+		a := append(bytes.Repeat([]byte{99}, 5), bytes.Repeat([]byte{QHigh}, 146)...)
+		b := slices.Clone(a)
+		ra, rb := rand.New(rand.NewPCG(s, 9)), rand.New(rand.NewPCG(s, 9)) // #nosec G404 -- test streams
+		m.Qualities(ra, a, edits)
+		m.QualitiesAfter(rb, b, edits, 5)
+		for c := range b {
+			switch {
+			case c < 5 && b[c] != 99:
+				t.Fatalf("seed %d: head cycle %d changed to Q%d", s, c+1, b[c])
+			case c >= 5 && b[c] != a[c]:
+				t.Fatalf("seed %d: cycle %d Q%d, Qualities Q%d", s, c+1, b[c], a[c])
+			}
+		}
+		if a[1] == 99 || a[3] == 99 {
+			t.Fatalf("seed %d: Qualities left an edited cycle", s)
+		}
+		if ra.Uint64() != rb.Uint64() {
+			t.Fatalf("seed %d: QualitiesAfter drew a different number of values", s)
+		}
+	}
+}

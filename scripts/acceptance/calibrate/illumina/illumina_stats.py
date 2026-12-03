@@ -90,6 +90,18 @@ def fastq_records(path):
             yield s, q
 
 
+def head_length(cyc, top):
+    """The number of leading cycles of cyc (cyc[c][char] = count) at which
+    the top value top is never written (#39): HiSeq X writes no Q42 in
+    cycles 1-5; NovaSeq 6000 has no head (0). The model
+    draws these cycles from their measured distributions (fit_illumina.py
+    head_q<q>), so the read classes and their counts leave them out."""
+    h = 0
+    while h < len(cyc) and not cyc[h].get(top):
+        h += 1
+    return h
+
+
 def fastq_stats(outdir, paths):
     rows_cycle, rows_trans, rows_runs, rows_perread, rows_n, summary = [], [], [], [], [], []
     all_chars, tops = set(), set()
@@ -135,9 +147,12 @@ def fastq_stats(outdir, paths):
                 alphabet[ch] = alphabet.get(ch, 0) + n
         chars = sorted(alphabet)
         top = chars[-1]
+        # the head: the leading cycles at which the top value is never
+        # written (HiSeq X: the first five); the read classes leave them out
+        h = head_length(cyc, top)
         # second pass for per-read low-quality counts (cheap: re-read)
         for _, q in fastq_records(path):
-            k = tuple(sorted((ch, q.count(ch)) for ch in set(q) if ch != top))
+            k = tuple(sorted((ch, q.count(ch, h)) for ch in set(q[h:]) if ch != top))
             lowq[k] = lowq.get(k, 0) + 1
         for c, d in enumerate(cyc):
             tot = sum(d.values())
@@ -216,6 +231,19 @@ def read_classes(fit_path):
     return lower, out
 
 
+def read_heads(fit_path):
+    """Per mate the head of fit.tsv (head_cycles, 0 if none): the leading
+    cycles the read classes leave out (head_length)."""
+    out = {1: 0, 2: 0}
+    with open(fit_path, encoding="ascii") as f:
+        head = f.readline().rstrip("\n").split("\t")
+        for l in f:
+            r = dict(zip(head, l.rstrip("\n").split("\t")))
+            if r["param"] == "head_cycles":
+                out[int(r["mate"])] = int(float(r["value"]))
+    return out
+
+
 def class_posterior(classes, lam, counts):
     """The posterior probabilities of the read classes for a read with
     counts[b] calls in lower bin b under the Poisson mixture of
@@ -261,13 +289,16 @@ def context_stats(outdir, paths, fit_path):
     n_b f_b(c) / sum_c f_b(c), n_b the read's calls in bin b). A read's
     class is its most probable class (class_posterior) given its lower-bin
     counts. obs/exp is the context's factor within reads of a class;
-    conditioning on the read's own counts removes the class's level.
+    conditioning on the read's own counts removes the class's level. The
+    counts, fractions and contexts are those of the cycles after the head
+    (fit.tsv head_cycles; head_length), which the classes leave out.
 
     class_reads.tsv: per mate, read GC bin (floor(20 GC)) and longest
     homopolymer (capped at HP_CAP), the reads and the sum of their class
     posterior probabilities: P(class | GC, homopolymer).
     """
     lower, fits = read_classes(fit_path)
+    heads = read_heads(fit_path)
     nl = len(lower)
     low_chars = [chr(33 + q) for q in lower]
     low_index = {ch: i for i, ch in enumerate(low_chars)}
@@ -278,19 +309,20 @@ def context_stats(outdir, paths, fit_path):
     maxlen = 0
     for mate, path in enumerate(paths, start=1):
         classes, lam = fits[mate]
-        frac = []  # per cycle: the calls of each lower bin
+        h = heads[mate]
+        frac = []  # per cycle: the calls of each lower bin (none in the head)
         for s, q in fastq_records(path):
             while len(frac) < len(q):
                 frac.append([0] * nl)
-            for c, ch in enumerate(q):
-                i = low_index.get(ch)
+            for c in range(h, len(q)):
+                i = low_index.get(q[c])
                 if i is not None:
                     frac[c][i] += 1
         cache = {}
         for s, q in fastq_records(path):
             L = len(q)
             maxlen = max(maxlen, L)
-            key = tuple(q.count(ch) for ch in low_chars)
+            key = tuple(q.count(ch, h) for ch in low_chars)
             if key not in cache:
                 cache[key] = class_posterior(classes, lam, key)
             post, k = cache[key]
@@ -309,6 +341,8 @@ def context_stats(outdir, paths, fit_path):
                 ctx = p[c : c + 4]
                 mk = (mate, c // CONTEXT_BLOCK, ctx, ch)
                 marg[mk] = marg.get(mk, 0) + 1
+                if c < h:
+                    continue
                 ck = (mate, k, ctx)
                 v = cls.get(ck)
                 if v is None:
@@ -368,12 +402,13 @@ def pair_stats(outdir, paths, fit_path):
     Q2 and Q11 + Q2).
     """
     lower, fits = read_classes(fit_path)
+    h1, h2 = read_heads(fit_path).values()
     nl = len(lower)
     low_chars = [chr(33 + q) for q in lower]
     pairs = {}
     low30, low20 = ([], []), ([], [])
     for (s1, q1), (s2, q2) in zip(fastq_records(paths[0]), fastq_records(paths[1])):
-        k = tuple(q1.count(ch) for ch in low_chars) + tuple(q2.count(ch) for ch in low_chars)
+        k = tuple(q1.count(ch, h1) for ch in low_chars) + tuple(q2.count(ch, h2) for ch in low_chars)
         pairs[k] = pairs.get(k, 0) + 1
         for i, q in enumerate((q1, q2)):
             low30[i].append(sum(q.count(ch) for ch in BELOW30))

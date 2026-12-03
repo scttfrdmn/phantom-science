@@ -205,6 +205,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/scttfrdmn/phantom-science/internal/detmath"
 	"github.com/scttfrdmn/phantom-science/pkg/types"
@@ -357,6 +358,15 @@ type QualityParams struct {
 	// them the lower bins, whose shares the model fits; the top bin takes
 	// the rest. NovaSeq 6000: 2, 11, 25, 37 (NovaSeqBins).
 	Bins []byte
+	// Head, when set, holds the measured distribution over Bins of each
+	// of a read's first len(Head) cycles, at which the run never writes
+	// its top bin (HiSeq X: no Q42 in cycles 1-5, and cycle 1 at most Q32
+	// in all but about 1 read in 100,000).
+	// Those cycles are drawn from it alone, whatever the read's class and
+	// sequence; the curves, classes, stickiness and context factors are of
+	// the cycles after it, the first of which is drawn afresh as a read's
+	// first cycle is. NovaSeq 6000 has no head.
+	Head [][]float64
 	// Knots are 1-based cycles in increasing order; Frac[b] are the mean
 	// fractions of lower bin b (Bins[1+b]) at those cycles.
 	Knots []int
@@ -379,7 +389,8 @@ func (p QualityParams) lower() int { return len(p.Bins) - 2 }
 
 // Validate reports whether p's parts agree on its bins: at least one lower
 // bin, increasing values below MaxBins of them, a curve, a final factor and
-// a stickiness per lower bin, and a factor per lower bin in every class.
+// a stickiness per lower bin, a distribution over the bins per head cycle,
+// and a factor per lower bin in every class.
 func (p QualityParams) Validate() error {
 	n, k := len(p.Bins), p.lower()
 	if n < 3 || n > MaxBins {
@@ -399,6 +410,21 @@ func (p QualityParams) Validate() error {
 	for b, v := range p.Frac {
 		if len(v) != len(p.Knots) {
 			return fmt.Errorf("lower bin Q%d: %d values for %d knots", p.Bins[1+b], len(v), len(p.Knots))
+		}
+	}
+	for c, h := range p.Head {
+		if len(h) != n {
+			return fmt.Errorf("head cycle %d: %d values for %d bins", c+1, len(h), n)
+		}
+		s := 0.0
+		for _, v := range h {
+			if v < 0 {
+				return fmt.Errorf("head cycle %d: negative probability %g", c+1, v)
+			}
+			s += v
+		}
+		if math.Abs(s-1) > 1e-4 {
+			return fmt.Errorf("head cycle %d: probabilities sum to %g", c+1, s)
 		}
 	}
 	if len(p.Classes) == 0 {
@@ -467,6 +493,18 @@ func (p QualityParams) target(t []float64, k *ReadClass, m, f []float64) {
 // of n cycles, averaged over the read classes, with each class's factors of
 // the cycle's context in seq (none for a nil seq).
 func (p QualityParams) average(seq []byte, c, n int) []float64 {
+	if c < len(p.Head) {
+		// the measured fractions, normalised (they are rounded)
+		t := slices.Clone(p.Head[c])
+		s := 0.0
+		for _, v := range t {
+			s += v
+		}
+		for i := range t {
+			t[i] /= s
+		}
+		return t
+	}
 	nb := len(p.Bins)
 	var m, ct [MaxBins]float64
 	j := 0
@@ -552,6 +590,19 @@ func pick(w []float64, u float64) int {
 	return len(w) - 1
 }
 
+// headPick returns the index in Bins of a uniform u under the distribution
+// of head cycle c. The last value of nonzero probability takes the rounding
+// of the measured fractions, so a value the run never writes at the cycle
+// (the top bin) is never drawn.
+func (p QualityParams) headPick(c int, u float64) int {
+	h := p.Head[c]
+	last := len(h) - 1
+	for last > 0 && h[last] == 0 {
+		last--
+	}
+	return pick(h[:last+1], u)
+}
+
 // TargetFor returns the distribution over Bins at 0-based cycle c of the
 // read seq (sequencing orientation), averaged over the read classes, with
 // each class's factors of the cycle's context in seq.
@@ -598,7 +649,15 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 	var m, t [MaxBins]float64
 	j := 0
 	prev := 0 // the index in Bins of the previous cycle's value
+	h := len(p.Head)
 	for c := range q {
+		if c < h {
+			// a head cycle: its measured distribution alone (one value
+			// from r, as every cycle)
+			prev = p.headPick(c, float64(r.Float64()))
+			q[c] = p.Bins[prev]
+			continue
+		}
 		p.means(m[:nl], c, n, &j)
 		f := ones[:nl]
 		if seq != nil && k.Context != nil {
@@ -608,7 +667,7 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 		// r.Float64 is inlined as an exact product by 2^-53; the conversion
 		// keeps it from being fused into u - rho below (internal/fmacheck).
 		u := float64(r.Float64())
-		if c == 0 {
+		if c == h {
 			prev = pick(t[:nb], u)
 			q[c] = p.Bins[prev]
 			continue

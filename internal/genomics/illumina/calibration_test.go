@@ -177,12 +177,14 @@ func loadReal(t *testing.T, bins []byte) [2]realMate {
 	return m
 }
 
-// Generated reads have the measured per-cycle bin frequencies of the
-// profile's run (mean |Δ| over cycles < 0.0025 per bin, every cycle within
-// 0.015: the smooth curve does not follow single-cycle features such as
-// DRR276626 read 2 cycles 148-149, about 0.01 worse than their
-// neighbours), the measured distribution of low-quality bases per read
-// (CDF within 0.02), the measured adjacent-cycle repeat rates of the lower
+// Generated reads have the measured head of the profile's run (the leading
+// cycles without the top bin; none on NovaSeq) and never write the top bin
+// there, and the run's measured per-cycle bin frequencies (mean |Δ| over
+// cycles < 0.0025 per bin, every cycle within 0.015: the smooth curve does
+// not follow single-cycle features such as DRR276626 read 2 cycles
+// 148-149, about 0.01 worse than their neighbours), the measured
+// distribution of low-quality bases per read after the head (CDF within
+// 0.02), the measured adjacent-cycle repeat rates of the lower
 // bins (Q11 and Q25 on NovaSeq; within 0.01), mean quality (within 0.05)
 // and ≥ Q30 fraction (within 0.003); read 2 is worse than read 1, as
 // measured. calTol lists the tolerances of the other runs.
@@ -219,7 +221,20 @@ func testQualitiesMatch(t *testing.T, pr *Profile) {
 		if n != pr.Run.ReadLength {
 			t.Fatalf("read %d: %d measured cycles, want %d", i+1, n, pr.Run.ReadLength)
 		}
+		// the head: the measured leading cycles without the top bin
+		h := 0
+		for h < n && rm.perCycle[h][nb-1] == 0 {
+			h++
+		}
+		if len(p.Head) != h {
+			t.Errorf("read %d: a head of %d cycles, measured %d", i+1, len(p.Head), h)
+		}
 		s := generate(p, uint64(10+i), reads, n, func(r *rand.Rand, n int) []byte { return humanBasesMate(r, n, i) })
+		for c := range min(h, len(p.Head)) {
+			if k := s.perCycle[c][nb-1]; k > 0 {
+				t.Errorf("read %d cycle %d: %d generated Q%d, which the run never writes there", i+1, c+1, k, bins[nb-1])
+			}
+		}
 		for b := 1; b < nb; b++ {
 			sum, worst, at := 0.0, 0.0, 0
 			for c := range n {
