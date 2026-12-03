@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Toolchain go1.26.10 → go1.26.11 for GO-2026-6859 (net/http), and `github.com/klauspost/compress` v1.19.2 → v1.20.2 for GO-2026-6865 (used for zstd BLOW5 records). compress v1.20.2 needs Go 1.25, so the minimum Go version is now 1.25 (was 1.24.4). Generated data is unchanged; zstd-compressed BLOW5 bytes may differ, as the charter allows for compressed containers.
+
 ### Added
 - Keyed-seed fingerprints for `scenario`, `signal` and `transcriptome` (#31). With fingerprinting enabled in `--config` or `-p` as for `generate` (key, `enterprise.customer_id`, `dataset_id` or the new `--dataset-id`), every random value of the run comes from one seed derived from the key, customer, dataset and salt (`--seed`, or a drawn value that is logged). A fingerprinted run is byte-identical to the unfingerprinted run with the derived seed. These commands reject the read-ID label settings.
 - `scenario` writes a run manifest, `phantom-manifest.json`, in the directory of its ground-truth file (#31): the sequencer config without paths or key, the seed or fingerprint, the scenario without output paths, its members, the input files {name, bytes, sha256} and each member FASTQ by size and sha256.
