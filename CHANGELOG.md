@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-03
+
 ### Security
 - Toolchain go1.26.10 → go1.26.11 for GO-2026-6859 (net/http), and `github.com/klauspost/compress` v1.19.2 → v1.20.2 for GO-2026-6865 (used for zstd BLOW5 records). compress v1.20.2 needs Go 1.25, so the minimum Go version is now 1.25 (was 1.24.4). Generated data is unchanged; zstd-compressed BLOW5 bytes may differ, as the charter allows for compressed containers.
 
@@ -667,7 +669,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Basic FASTQ file generation with a flag-based command-line interface and sequencer configuration files.
 
-[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.12.0...v0.13.0
