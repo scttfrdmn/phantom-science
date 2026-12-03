@@ -28,12 +28,14 @@ var (
 
 // profileResults returns the directory of the measured tables of p.
 func profileResults(p *Profile) string {
-	if p == &profileDRR276626 {
+	switch {
+	case p == &profileDRR276626:
 		return resultsRoot
-	}
-	if len(p.Runs) > 0 {
+	case p == &profilePOOLED:
 		// a pooled profile (illumina_calibrate.sh with several runs)
 		return filepath.Join(resultsRoot, "profiles", "pooled")
+	case len(p.Runs) > 0:
+		return filepath.Join(resultsRoot, "profiles", p.Name)
 	}
 	return filepath.Join(resultsRoot, "profiles", p.Run.Accession)
 }

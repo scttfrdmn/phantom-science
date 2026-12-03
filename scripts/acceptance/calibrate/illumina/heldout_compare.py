@@ -382,16 +382,27 @@ def num(x):
         return None
 
 
+# The lower bin of the run-length and repeat statistics of set_stats (Q11
+# on NovaSeq 6000; illumina_heldout.sh's LOWQ).
+LOWQ = os.environ.get("LOWQ", "11")
+NOVASEQ_FRACS = ("frac_Q2", "frac_Q11", "frac_Q25", "frac_Q37")
+
+
 def set_stats(d):
     """Statistics of one read set: {(statistic, mate): value}."""
     s = {}
+    lq = LOWQ
     for mate in (1, 2):
         fq = kv(os.path.join(d, "fastq_summary.tsv"), mate)
         s[("read_length", mate)] = num(fq.get("max_length"))
         s[("alphabet", mate)] = fq.get("alphabet")
-        for k in ("mean_q", "frac_ge_q30", "frac_Q2", "frac_Q11", "frac_Q25", "frac_Q37", "n_rate"):
+        # the fraction of each quality value: NovaSeq's four, else the set's
+        fracs = sorted((k for k in fq if k.startswith("frac_Q")), key=lambda k: int(k[6:]))
+        if set(fracs) <= set(NOVASEQ_FRACS):
+            fracs = NOVASEQ_FRACS
+        for k in ("mean_q", "frac_ge_q30") + tuple(fracs) + ("n_rate",):
             s[(k, mate)] = num(fq.get(k, 0))
-        # transitions: P(Q11 at c+1 | Q11 at c), quality-change fraction
+        # transitions: P(LOWQ at c+1 | LOWQ at c), quality-change fraction
         same11 = from11 = changes = total = 0
         for r in read_tsv(os.path.join(d, "transitions.tsv")):
             if r["mate"] != str(mate):
@@ -400,19 +411,19 @@ def set_stats(d):
             total += n
             if r["from"] != r["to"]:
                 changes += n
-            if r["from"] == "11":
+            if r["from"] == lq:
                 from11 += n
-                if r["to"] == "11":
+                if r["to"] == lq:
                     same11 += n
-        s[("p_q11_after_q11", mate)] = same11 / from11 if from11 else None
+        s[(f"p_q{lq}_after_q{lq}", mate)] = same11 / from11 if from11 else None
         s[("qual_change_frac", mate)] = changes / total if total else None
-        runs = [(int(r["length"]), int(r["runs"])) for r in read_tsv(os.path.join(d, "run_lengths.tsv")) if r["mate"] == str(mate) and r["phred"] == "11"]
+        runs = [(int(r["length"]), int(r["runs"])) for r in read_tsv(os.path.join(d, "run_lengths.tsv")) if r["mate"] == str(mate) and r["phred"] == lq]
         nrun = sum(n for _, n in runs)
         reads = num(fq.get("reads"))
-        s[("q11_runs_per_read", mate)] = nrun / reads if reads else None
-        s[("q11_run_mean_length", mate)] = sum(ln * n for ln, n in runs) / nrun if nrun else None
-        s[("q11_runs_ge10_per_1000_reads", mate)] = 1000 * sum(n for ln, n in runs if ln >= 10) / reads if reads else None
-        s[("q11_runs_ge20_per_1000_reads", mate)] = 1000 * sum(n for ln, n in runs if ln >= 20) / reads if reads else None
+        s[(f"q{lq}_runs_per_read", mate)] = nrun / reads if reads else None
+        s[(f"q{lq}_run_mean_length", mate)] = sum(ln * n for ln, n in runs) / nrun if nrun else None
+        s[(f"q{lq}_runs_ge10_per_1000_reads", mate)] = 1000 * sum(n for ln, n in runs if ln >= 10) / reads if reads else None
+        s[(f"q{lq}_runs_ge20_per_1000_reads", mate)] = 1000 * sum(n for ln, n in runs if ln >= 20) / reads if reads else None
         for r in read_tsv(os.path.join(d, "base_quality.tsv")):
             if r["mate"] == str(mate) and r["base"] in "ACGT":
                 s[(f"mean_q_{r['base']}", mate)] = num(r["mean_q"])

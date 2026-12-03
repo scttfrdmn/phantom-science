@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Indel errors (#30): measure the insertion and deletion error rates of
-# real NovaSeq 6000 reads where the two mates of a pair overlap, fit the
-# indel model of internal/genomics/illumina to them, and (closed loop)
-# measure reads generated with the model the same way.
+# real Illumina reads (NovaSeq 6000 unless INSTRUMENT says otherwise) where
+# the two mates of a pair overlap, fit the indel model of
+# internal/genomics/illumina to them, and (closed loop) measure reads
+# generated with the model the same way.
 #
 # Usage:
 #   scripts/acceptance/illumina_indels.sh REFERENCE.fa
@@ -16,9 +17,10 @@
 # homopolymer run, per short tandem repeat and per base, with exact Poisson
 # 95 % intervals (indel_*.tsv). Steps:
 #   1. the first PAIRS read pairs of each run of RUNS and HELDOUT are
-#      streamed from ENA (NovaSeq 6000 binned qualities checked, as in
-#      illumina_calibrate.sh), aligned with minimap2 -ax sr --MD and
-#      measured into RESULTS/RUN;
+#      streamed from ENA (SAMPLING=cram: taken from windows of the run's
+#      submitted CRAM, illumina_sample_cram.sh, #39; binned qualities
+#      checked, as in illumina_calibrate.sh), aligned with minimap2 -ax sr
+#      --MD and measured into RESULTS/RUN;
 #   2. the pool: the first POOL_PAIRS pairs of each run of POOL, measured
 #      together into RESULTS/pooled (the runs of novaseq6000-pooled);
 #   3. fit_indels.py fits the model's shape to the pool and each profile's
@@ -55,6 +57,11 @@
 #   FLOOR      ["novaseq6000-err15600747=2000000"; "" to skip]
 #   RECOVERY   ["novaseq6000-err15600747=2000000"; "" to fit without it]
 #   SEED [30]  THREADS [8]
+#   INSTRUMENT [Illumina NovaSeq 6000]  MAX_BINS [8]
+#   SAMPLING   [head: the first pairs of the ENA FASTQ] or cram (a run's
+#              pool pairs are then its own sample, not its first pairs:
+#              POOL_PAIRS must equal its PAIRS)
+#   BINS       [2,11,25,37] the runs' quality values (fit_indels.py)
 #   RESULTS    [scripts/acceptance/calibrate/illumina/results/indels]
 #   GO_OUT     [internal/genomics/illumina/profile_indels.go]
 #   MMI        [WORK/reference.mmi, built with minimap2 -x sr -d]
@@ -75,6 +82,11 @@ for tool in go curl gzip minimap2 samtools python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
 [[ -f go.mod ]] || die "run from the repository root"
+instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
+max_bins="${MAX_BINS:-8}"
+sampling="${SAMPLING:-head}"
+[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
+bins="${BINS:-2,11,25,37}"
 
 read -r -a runs <<<"${RUNS:-DRR394916:4000000 DRR276626:4000000 ERR15600747:1000000}"
 read -r -a heldout <<<"${HELDOUT-DRR260182:1000000 SRR30646135:1000000 ERR12737258:1000000}"
@@ -135,15 +147,25 @@ fetch() {
 		curl -fsS "$ena_api?accession=$acc&result=read_run&fields=$fields&format=tsv" -o "$report" ||
 			die "ENA file report for $acc failed"
 	fi
-	[[ "$(meta instrument_model)" == "Illumina NovaSeq 6000" ]] || die "$acc is $(meta instrument_model), not Illumina NovaSeq 6000"
+	[[ "$(meta instrument_model)" == "$instrument" ]] || die "$acc is $(meta instrument_model), not $instrument"
 	[[ "$(meta library_layout)" == PAIRED ]] || die "$acc is not paired"
 	urls="$(meta fastq_ftp)"
-	[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
+	if [[ "$sampling" == cram ]]; then
+		if [[ ! -s "$work/reads/$acc.${pairs}_1.fastq" || "$(wc -l <"$work/reads/$acc.${pairs}_1.fastq" | tr -d ' ')" -ne "$lines" ]]; then
+			"$here/illumina_sample_cram.sh" "$acc" "$pairs" "$work/reads/$acc.$pairs" "$ref"
+		fi
+		mkdir -p "$results/sampling"
+		cp "$work/reads/$acc.$pairs.sampling.tsv" "$results/sampling/$acc.$pairs.tsv"
+		cp "$work/reads/$acc.$pairs.cram.tsv" "$results/sampling/$acc.$pairs.cram.tsv"
+	else
+		[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
+	fi
 	for i in 1 2; do
 		out="$work/reads/$acc.${pairs}_$i.fastq"
 		if [[ -s "$out" && "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]]; then
 			continue
 		fi
+		[[ "$sampling" == cram ]] && die "$out: the CRAM sample is incomplete"
 		for longer in "$work/reads/$acc".*_"$i".fastq; do
 			if [[ -s "$longer" && "$longer" != "$out" && "$(wc -l <"$longer" | tr -d ' ')" -gt "$lines" ]]; then
 				head -n "$lines" "$longer" >"$out"
@@ -159,7 +181,10 @@ fetch() {
 			[[ "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]] || die "download of $url gave fewer than $pairs reads"
 		fi
 		a="$(awk 'NR % 4 == 0 && NR <= 40000' "$out" | fold -w1 | sort -u | tr -d '\n')"
-		[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+		if [[ "$instrument" == "Illumina NovaSeq 6000" ]]; then
+			[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+		fi
+		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins binned values"
 	done
 }
 # align NAME R1 R2: $work/aln/NAME.bam (reused when present)
@@ -236,7 +261,7 @@ build() {
 # 3. Fit (and the recovery refit).
 checks=()
 for spec in ${heldout[@]+"${heldout[@]}"}; do checks+=("@${spec%%:*}"); done
-python3 -I "$fit" "$results" "$go_out" pooled "${profiles[@]}" ${checks[@]+"${checks[@]}"}
+python3 -I "$fit" "$results" "$go_out" pooled "bins=$bins" "${profiles[@]}" ${checks[@]+"${checks[@]}"}
 gofmt -w "$go_out"
 if [[ ${#recovery[@]} -gt 0 ]]; then
 	build
@@ -245,7 +270,7 @@ if [[ ${#recovery[@]} -gt 0 ]]; then
 		simulate "recovery-${g%%=*}" "${g%%=*}" "${g#*=}" quality $((seed + 1))
 		recov+=("%recovery-${g%%=*}=${g%%=*}")
 	done
-	python3 -I "$fit" "$results" "$go_out" pooled "${profiles[@]}" ${checks[@]+"${checks[@]}"} "${recov[@]}"
+	python3 -I "$fit" "$results" "$go_out" pooled "bins=$bins" "${profiles[@]}" ${checks[@]+"${checks[@]}"} "${recov[@]}"
 	gofmt -w "$go_out"
 fi
 
@@ -289,6 +314,9 @@ EOF
 	printf 'runs\t%s\n' "${runs[*]}"
 	printf 'heldout\t%s\n' "${heldout[*]-}"
 	printf 'pool\t%s (%s pairs each)\n' "${pool[*]}" "$pool_pairs"
+	printf 'instrument\t%s\n' "$instrument"
+	printf 'sampling\t%s\n' "$sampling"
+	printf 'bins\t%s\n' "$bins"
 	printf 'profiles\t%s\n' "${profiles[*]}"
 	printf 'generated\t%s (seed %s)\n' "${generated[*]-}" "$seed"
 	printf 'floor\t%s (seed %s, errors substitutions)\n' "${floor[*]-}" "$seed"

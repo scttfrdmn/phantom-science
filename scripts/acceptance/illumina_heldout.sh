@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Held-out validation (#35): measure each Illumina run profile, fitted to
-# one NovaSeq 6000 run, against its own run, the other profiles' runs and
-# NovaSeq 6000 runs no profile was fitted to, and against the distance
-# between real runs.
+# one run of an instrument (NovaSeq 6000 unless INSTRUMENT says otherwise),
+# against its own run, the other profiles' runs and runs of the instrument
+# no profile was fitted to, and against the distance between real runs.
 #
 # Usage:
 #   scripts/acceptance/illumina_heldout.sh [REFERENCE.fa]
@@ -11,9 +11,12 @@
 # with a .fai index. Without it UCSC hg38.fa.gz is downloaded into WORK and
 # the primary chromosomes are extracted with samtools faidx. Steps:
 #   1. the first PAIRS read pairs of each run in RUNS are streamed from ENA
-#      (the ENA metadata of each run is recorded); a run whose first 10,000
-#      quality lines use other characters than the NovaSeq binned alphabet
-#      '#', ',', ':', 'F' is rejected (SRA-Lite runs have only '?' and '$');
+#      (SAMPLING=cram: taken from windows of the run's submitted CRAM,
+#      illumina_sample_cram.sh, #39; the ENA metadata of each run is
+#      recorded); a run of another instrument than INSTRUMENT, or whose
+#      first 10,000 quality lines are not binned qualities, is rejected:
+#      3 to MAX_BINS values, and on NovaSeq 6000 only '#', ',', ':', 'F'
+#      (SRA-Lite runs have only '?' and '$');
 #   2. cmd/run_e2e_tests -platforms novaseq -reference REFERENCE
 #      -illumina-profile P on each run for each profile P, paired
 #      (-real-fastq2): real vs real (alternate halves) and real vs the
@@ -42,6 +45,12 @@
 #            a pooled profile, #36, whose generated reads are kept for the
 #            first); runs without a profile are held out
 #   PAIRS    [200000]  THREADS [8]  SEED [1]
+#   INSTRUMENT [Illumina NovaSeq 6000]  MAX_BINS [8]
+#   SAMPLING [head: the first PAIRS pairs of the ENA FASTQ] or cram
+#   LOWQ     [11] the lower bin of the run-length and repeat statistics of
+#            calibration_stats.tsv (heldout_compare.py)
+#   BINS     [2,11,25,37] the runs' quality values (illumina_stats.py
+#            structure)
 #   RESULTS [scripts/acceptance/calibrate/illumina/results/heldout]
 #   MMI     [WORK/reference.mmi, built with minimap2 -x sr -d]
 #   WORK    [a new temporary directory, removed at exit unless KEEP_WORK=1;
@@ -58,6 +67,11 @@ for tool in go curl gzip minimap2 samtools python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
 [[ -f go.mod ]] || die "run from the repository root"
+instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
+max_bins="${MAX_BINS:-8}"
+sampling="${SAMPLING:-head}"
+[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
+export LOWQ="${LOWQ:-11}"
 
 read -r -a runs <<<"${RUNS:-DRR276626 DRR394916 ERR15600747 DRR260182 SRR30646135 ERR12737258}"
 [[ ${#runs[@]} -ge 2 ]] || die "RUNS needs at least two runs"
@@ -140,14 +154,23 @@ for acc in "${runs[@]}"; do
 	report="$work/reads/$acc.ena.tsv"
 	curl -fsS "$ena_api?accession=$acc&result=read_run&fields=$fields&format=tsv" -o "$report" ||
 		die "ENA file report for $acc failed"
-	[[ "$(meta instrument_model)" == "Illumina NovaSeq 6000" ]] || die "$acc is $(meta instrument_model), not Illumina NovaSeq 6000"
+	[[ "$(meta instrument_model)" == "$instrument" ]] || die "$acc is $(meta instrument_model), not $instrument"
 	[[ "$(meta library_layout)" == PAIRED ]] || die "$acc is not paired"
 	urls="$(meta fastq_ftp)"
-	[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
+	if [[ "$sampling" == cram ]]; then
+		if [[ ! -s "$work/reads/${acc}_1.fastq" || "$(wc -l <"$work/reads/${acc}_1.fastq" | tr -d ' ')" -ne "$lines" ]]; then
+			"$here/illumina_sample_cram.sh" "$acc" "$pairs" "$work/reads/$acc" "$ref"
+		fi
+		mkdir -p "$results/sampling"
+		cp "$work/reads/$acc.sampling.tsv" "$results/sampling/$acc.tsv"
+		cp "$work/reads/$acc.cram.tsv" "$results/sampling/$acc.cram.tsv"
+	else
+		[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
+	fi
 	alpha=()
 	for i in 1 2; do
 		out="$work/reads/${acc}_$i.fastq"
-		if [[ ! -s "$out" || "$(wc -l <"$out" | tr -d ' ')" -ne "$lines" ]]; then
+		if [[ "$sampling" == head ]] && [[ ! -s "$out" || "$(wc -l <"$out" | tr -d ' ')" -ne "$lines" ]]; then
 			url="https://$(cut -d';' -f"$i" <<<"$urls")"
 			echo "Downloading the first $pairs reads of $url ..."
 			# head closes the pipe early; curl and gzip then fail with
@@ -156,7 +179,10 @@ for acc in "${runs[@]}"; do
 			[[ "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]] || die "download of $url gave fewer than $pairs reads"
 		fi
 		a="$(awk 'NR % 4 == 0 && NR <= 40000' "$out" | fold -w1 | sort -u | tr -d '\n')"
-		[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+		if [[ "$instrument" == "Illumina NovaSeq 6000" ]]; then
+			[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+		fi
+		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins binned values"
 		alpha+=("$a")
 	done
 	len="$(awk 'NR % 4 == 2 { print length($0) }' "$work/reads/${acc}_1.fastq" | sort -n | uniq | tr '\n' ',' | sed 's/,$//')"
@@ -227,7 +253,7 @@ for name in "${models[@]}" "${runs[@]}"; do
 	mkdir -p "$out"
 	python3 -I "$stats" fastq "$out" "$work/reads/${name}_1.fastq" "$work/reads/${name}_2.fastq"
 	python3 -I "$compare" basequal "$out" "$work/reads/${name}_1.fastq" "$work/reads/${name}_2.fastq"
-	python3 -I "$stats" structure "$out" "$work/reads/${name}_1.fastq" "$work/reads/${name}_2.fastq"
+	python3 -I "$stats" structure "$out" "$work/reads/${name}_1.fastq" "$work/reads/${name}_2.fastq" "${BINS:-2,11,25,37}"
 	minimap2 -ax sr --MD -t "$threads" "$mmi" "$work/reads/${name}_1.fastq" "$work/reads/${name}_2.fastq" 2>"$out/minimap2.log" |
 		python3 -I "$stats" sam "$out"
 	mkdir -p "$results/sets/$name"
@@ -245,6 +271,8 @@ python3 -I "$compare" structure "$results" "$work/stats" "$prof_list" "${models[
 	printf 'runs\t%s\n' "${runs[*]}"
 	printf 'profiles\t%s\n' "${profiles[*]}"
 	printf 'pairs_per_run\t%s\n' "$pairs"
+	printf 'instrument\t%s\n' "$instrument"
+	printf 'sampling\t%s\n' "$sampling"
 	printf 'seed\t%s\n' "$seed"
 	printf 'model_reads\trun_e2e_tests -platforms novaseq -reference -illumina-profile P -real-fastq RUN (paired, binned model, the profile'"'"'s insert sizes), %s pairs; generated-P against the run of P\n' "$pairs"
 	printf 'reference\t%s\n' "$(basename "$ref")"

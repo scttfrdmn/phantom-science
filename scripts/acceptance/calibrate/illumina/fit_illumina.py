@@ -1,6 +1,8 @@
 """Fit the phantom-science Illumina model to the tables of illumina_stats.py (#27).
 
-Run with `python3 -I fit_illumina.py RESULTS_DIR [GO_FILE]`; writes
+Run with `python3 -I fit_illumina.py RESULTS_DIR [GO_FILE]`
+(`fit_illumina.py --bins RESULTS_DIR` prints the run's bins, comma-separated,
+for illumina_stats.py structure); writes
 RESULTS_DIR/fit.tsv (parameter, mate, index, value) and, with GO_FILE, the
 parameters as Go source: the run's Profile
 (internal/genomics/illumina/profile_<accession>.go), described by
@@ -766,6 +768,10 @@ def context_source(out, sfx, lower):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--bins":
+        nocall, lower, top = run_bins(sys.argv[2])
+        print(",".join(str(q) for q in [nocall] + lower + [top]))
+        sys.exit(0)
     if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
     main(*sys.argv[1:])

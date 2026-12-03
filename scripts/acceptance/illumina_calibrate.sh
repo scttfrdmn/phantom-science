@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Calibration (#27): measure real NovaSeq 6000 reads and fit the Illumina
-# quality and error model of internal/genomics/illumina to them: one run
-# profile (#35, illumina.profile) per run.
+# Calibration (#27): measure real Illumina reads (NovaSeq 6000 unless
+# INSTRUMENT says otherwise) and fit the Illumina quality and error model of
+# internal/genomics/illumina to them: one run profile (#35,
+# illumina.profile) per run.
 #
 # Usage:
 #   scripts/acceptance/illumina_calibrate.sh REFERENCE.fa [READS_1.fastq READS_2.fastq]
@@ -11,9 +12,18 @@
 # (minimap2 -x sr -d). Without read files the first PAIRS read pairs of ENA
 # run ACCESSION are downloaded. The run's ENA metadata (instrument, centre,
 # library protocol, study) describe the profile (RESULTS/profile.tsv); a
-# run that is not an Illumina NovaSeq 6000 run, or whose first 10,000
-# quality lines use other characters than the binned '#', ',', ':', 'F'
-# (SRA-Lite runs have '?' and '$'), is rejected.
+# run whose ENA instrument is not INSTRUMENT, or whose first 10,000 quality
+# lines are not binned qualities, is rejected: they must use 3 to MAX_BINS
+# distinct values (SRA-Lite runs have two, '?' and '$'; unbinned runs about
+# 40), and on NovaSeq 6000 only '#', ',', ':' and 'F' (#39: the model takes
+# the run's own values, fit_illumina.py).
+#
+# SAMPLING=cram takes the pairs from the run's submitted coordinate-sorted
+# CRAM instead (illumina_sample_cram.sh, #39): windows spread over the
+# autosomes, read over HTTPS against REFERENCE, for runs such as HGDP's
+# (PRJEB6463) whose ENA FASTQ are in coordinate order, so that their first
+# reads are the start of chr1. The windows and the CRAM are recorded in
+# RESULTS/sampling_ACCESSION.tsv and RESULTS/cram_ACCESSION.tsv.
 #
 # A pooled profile (#36): ACCESSION may list several runs (space-separated).
 # The first PAIRS read pairs of each are downloaded (read files already in
@@ -44,7 +54,11 @@
 # Environment (defaults in brackets; acc is ACCESSION in lower case, or
 # "pooled" when ACCESSION lists several runs):
 #   ACCESSION [DRR276626]  PAIRS [200000, per run]  THREADS [8]
+#   INSTRUMENT [Illumina NovaSeq 6000], the ENA instrument_model required
+#   MAX_BINS  [8], the most quality values a run may use
+#   SAMPLING  [head: the first PAIRS pairs of the ENA FASTQ] or cram
 #   PROFILE   [novaseq6000-acc], the profile's name
+#   ID        [acc], the profile's Go variable is profile<ID upper case>
 #   RESULTS   [scripts/acceptance/calibrate/illumina/results for DRR276626,
 #             scripts/acceptance/calibrate/illumina/results/profiles/pooled
 #             for several runs, else
@@ -66,6 +80,10 @@ ref="$1"
 for tool in curl gzip minimap2 samtools python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
+instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
+max_bins="${MAX_BINS:-8}"
+sampling="${SAMPLING:-head}"
+[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
 
 read -r -a accessions <<<"${ACCESSION:-DRR276626}"
 [[ ${#accessions[@]} -ge 1 ]] || die "ACCESSION is empty"
@@ -82,6 +100,7 @@ fi
 pairs="${PAIRS:-200000}"
 threads="${THREADS:-8}"
 profile="${PROFILE:-novaseq6000-$acc}"
+id="${ID:-$acc}"
 default_results=scripts/acceptance/calibrate/illumina/results
 if [[ -n "$pooled" ]]; then
 	default_results="$default_results/profiles/pooled"
@@ -125,11 +144,15 @@ library_of() {
 	fi
 	printf '%s' "$l"
 }
-# check_alphabet FASTQ: reject a run without NovaSeq binned qualities.
+# check_alphabet FASTQ: reject a run without binned qualities: 3 to
+# MAX_BINS values, and on NovaSeq 6000 only its four.
 check_alphabet() {
 	local a
 	a="$(awk 'NR % 4 == 0 && NR <= 40000' "$1" | fold -w1 | sort -u | tr -d '\n')"
-	[[ "$a" =~ ^[#,:F]+$ ]] || die "$1: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+	if [[ "$instrument" == "Illumina NovaSeq 6000" ]]; then
+		[[ "$a" =~ ^[#,:F]+$ ]] || die "$1: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
+	fi
+	((${#a} >= 3 && ${#a} <= max_bins)) || die "$1: quality alphabet '$a' has ${#a} values, not 3 to $max_bins binned values (SRA-Lite? unbinned?)"
 }
 lines=$((4 * pairs))
 studies=()
@@ -140,15 +163,23 @@ for a in "${accessions[@]}"; do
 	report="$work/ena_$a.tsv"
 	curl -fsS "$ena_api?accession=$a&result=read_run&fields=$fields&format=tsv" -o "$report" ||
 		die "ENA file report for $a failed"
-	[[ "$(meta instrument_model)" == "Illumina NovaSeq 6000" ]] || die "$a is $(meta instrument_model), not Illumina NovaSeq 6000"
+	[[ "$(meta instrument_model)" == "$instrument" ]] || die "$a is $(meta instrument_model), not $instrument"
 	[[ "$(meta library_layout)" == PAIRED ]] || die "$a is not paired"
 	studies+=("$(meta study_accession)")
 	if [[ $# -eq 3 ]]; then
 		continue
 	fi
+	if [[ "$sampling" == cram ]]; then
+		if [[ -s "$work/${a}_1.fastq" && "$(wc -l <"$work/${a}_1.fastq" | tr -d ' ')" -eq "$lines" ]]; then
+			echo "Reusing $work/${a}_1.fastq"
+		else
+			"$here/illumina_sample_cram.sh" "$a" "$pairs" "$work/$a" "$ref"
+		fi
+	fi
 	urls="$(meta fastq_ftp)"
-	[[ "$urls" == *";"* ]] || die "$a has no paired FASTQ files at ENA"
+	[[ "$sampling" == cram || "$urls" == *";"* ]] || die "$a has no paired FASTQ files at ENA"
 	for i in 1 2; do
+		[[ "$sampling" == cram ]] && continue
 		out="$work/${a}_$i.fastq"
 		if [[ -s "$out" && "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]]; then
 			echo "Reusing $out"
@@ -186,11 +217,19 @@ elif [[ -n "$pooled" ]]; then
 		for a in "${accessions[@]}"; do files+=("$work/${a}_$i.fastq"); done
 		cat "${files[@]}" >"$work/pooled_$i.fastq"
 	done
-	source="ENA ${accessions[*]}, the first $pairs read pairs of each, concatenated (Illumina NovaSeq 6000, PAIRED WGS; see profile_runs.tsv)"
+	if [[ "$sampling" == cram ]]; then
+		source="ENA ${accessions[*]}, $pairs read pairs of each from windows of the submitted CRAM (illumina_sample_cram.sh), concatenated ($instrument, PAIRED WGS; see profile_runs.tsv)"
+	else
+		source="ENA ${accessions[*]}, the first $pairs read pairs of each, concatenated ($instrument, PAIRED WGS; see profile_runs.tsv)"
+	fi
 else
 	r1="$work/${accession}_1.fastq"
 	r2="$work/${accession}_2.fastq"
-	source="ENA $accession, first $pairs read pairs ($(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
+	if [[ "$sampling" == cram ]]; then
+		source="ENA $accession, $pairs read pairs from windows of the submitted CRAM (illumina_sample_cram.sh; $(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
+	else
+		source="ENA $accession, first $pairs read pairs ($(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
+	fi
 fi
 {
 	printf 'key\tvalue\n'
@@ -201,15 +240,28 @@ fi
 	if [[ -n "$pooled" ]]; then
 		printf 'center\t%s\n' "several (profile_runs.tsv)"
 		printf 'library\t%s\n' "several (profile_runs.tsv)"
-		printf 'id\t%s\n' "$acc"
+		printf 'id\t%s\n' "$id"
 		printf 'pairs_per_run\t%s\n' "$pairs"
 	else
 		printf 'center\t%s\n' "$(meta center_name)"
 		printf 'library\t%s\n' "$(library_of)"
+		if [[ "$id" != "$acc" ]]; then
+			printf 'id\t%s\n' "$id"
+		fi
+	fi
+	if [[ "$sampling" == cram ]]; then
+		w="$(sed -n 's/^windows\t//p' "$work/${accessions[0]}.cram.tsv")"
+		printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs over chr1-22 of each run's submitted CRAM (illumina_sample_cram.sh; sampling_ACCESSION.tsv)"
 	fi
 	printf 'pairs\t%s\n' "$(($(wc -l <"$r1") / 4))"
 	printf 'results\t%s\n' "$results"
 } >"$results/profile.tsv"
+if [[ "$sampling" == cram ]]; then
+	for a in "${accessions[@]}"; do
+		cp "$work/$a.sampling.tsv" "$results/sampling_$a.tsv"
+		cp "$work/$a.cram.tsv" "$results/cram_$a.tsv"
+	done
+fi
 
 echo "Measuring qualities ..."
 python3 -I "$stats" fastq "$results" "$r1" "$r2"
@@ -230,7 +282,7 @@ python3 -I "$stats" context "$results" "$r1" "$r2" "$results/fit.tsv"
 echo "Measuring how the mates' read classes go together ..."
 python3 -I "$stats" pairs "$results" "$r1" "$r2" "$results/fit.tsv"
 echo "Measuring the quality structure ..."
-python3 -I "$stats" structure "$results" "$r1" "$r2"
+python3 -I "$stats" structure "$results" "$r1" "$r2" "$(python3 -I "$fit" --bins "$results")"
 echo "Fitting the model ..."
 python3 -I "$fit" "$results" "$go_out"
 if command -v gofmt >/dev/null 2>&1; then

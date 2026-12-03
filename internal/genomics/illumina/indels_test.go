@@ -8,19 +8,30 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// indelResults returns the directory of the indel measurements of p's run
-// (scripts/acceptance/illumina_indels.sh).
+// indelRoot returns the directory of the indel measurements of the runs of
+// p's instrument (scripts/acceptance/illumina_indels.sh): results/indels
+// for NovaSeq 6000, results/indels-<instrument> for the others (#39), e.g.
+// indels-hiseqx.
+func indelRoot(p *Profile) string {
+	if slices.Equal(p.Bins(), NovaSeqBins) {
+		return filepath.Join(resultsRoot, "indels")
+	}
+	return filepath.Join(resultsRoot, "indels-"+p.Name[:strings.IndexByte(p.Name, '-')])
+}
+
+// indelResults returns the directory of the indel measurements of p's run.
 func indelResults(p *Profile) string {
 	sub := p.Run.Accession
 	if len(p.Runs) > 0 {
 		sub = "pooled"
 	}
-	return filepath.Join(resultsRoot, "indels", sub)
+	return filepath.Join(indelRoot(p), sub)
 }
 
 // binomialOK reports whether k successes in n trials are within z standard
@@ -67,11 +78,11 @@ func poissonCI(k int) (lo, hi float64) {
 
 // recoveryFactors returns the closed loop's errors generated per error
 // found by kind (0 insertions, 1 deletions) and group (short, repeat, bg),
-// from results/indels/indel_fit.tsv; 1 where it has none.
-func recoveryFactors(t *testing.T) map[[2]string]float64 {
+// from the indel_fit.tsv of p's instrument (indelRoot); 1 where it has none.
+func recoveryFactors(t *testing.T, p *Profile) map[[2]string]float64 {
 	t.Helper()
 	defer func(d string) { resultsDir = d }(resultsDir)
-	resultsDir = filepath.Join(resultsRoot, "indels")
+	resultsDir = indelRoot(p)
 	f := map[[2]string]float64{}
 	for _, r := range readTSV(t, "indel_fit.tsv") {
 		if r["section"] == "recovery" && r["parameter"] == "factor" {
@@ -91,8 +102,7 @@ func recoveryFactors(t *testing.T) map[[2]string]float64 {
 // (generated reads measured the same way) this ties the generated rate to
 // the measured one.
 func TestCalibration_IndelRatesMatchRun(t *testing.T) {
-	recovery := recoveryFactors(t)
-	found := func(op, cls string, x int) float64 {
+	found := func(recovery map[[2]string]float64, op, cls string, x int) float64 {
 		g := "bg"
 		switch {
 		case cls == "hp" && x < LongRun:
@@ -107,6 +117,7 @@ func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 	}
 	for _, p := range profiles {
 		t.Run(p.Name, func(t *testing.T) {
+			recovery := recoveryFactors(t, p)
 			defer func(d string) { resultsDir = d }(resultsDir)
 			resultsDir = indelResults(p)
 			var obs, exp [2]float64
@@ -129,7 +140,7 @@ func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 					bases = n
 				}
 				obs[op] += k
-				exp[op] += n * rate * found(r["op"], r["class"], x)
+				exp[op] += n * rate * found(recovery, r["op"], r["class"], x)
 			}
 			for op, name := range []string{"insertions", "deletions"} {
 				lo, hi := poissonCI(int(obs[op]))
@@ -149,7 +160,7 @@ func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 // the real run's.
 func TestCalibration_IndelClosedLoop(t *testing.T) {
 	for _, p := range profiles {
-		dir := filepath.Join(resultsRoot, "indels", "generated-"+p.Name)
+		dir := filepath.Join(indelRoot(p), "generated-"+p.Name)
 		if _, err := os.Stat(filepath.Join(dir, "indel_summary.tsv")); err != nil {
 			continue // not every profile was generated
 		}
@@ -526,6 +537,41 @@ func TestIndelParams_Profiles(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The qualities at a profile's indel errors are the profile's own values,
+// each value with a weight drawn, and a model whose quality weights do not
+// match its bins is refused.
+func TestIndelModel_QualitiesOfProfileBins(t *testing.T) {
+	r := rand.New(rand.NewPCG(30, 4)) // #nosec G404 -- test stream
+	edits := []Indel{{Pos: 10, Cycle: 10, Len: 2, Insertion: true}, {Pos: 40, Cycle: 40, Len: 1}}
+	for _, p := range profiles {
+		bins := p.Bins()
+		m := NewIndelModel(p.Indels, bins)
+		seen := map[byte]int{}
+		const n = 20000
+		for range n {
+			qual := bytes.Repeat([]byte{bins[len(bins)-1]}, 151)
+			m.Qualities(r, qual, edits)
+			for _, c := range []int{10, 11, 39, 40} {
+				if binIn(bins, qual[c]) < 0 {
+					t.Fatalf("%s: indel quality %d is not one of the run's values %v", p.Name, qual[c], bins)
+				}
+				seen[qual[c]]++
+			}
+		}
+		for i, q := range bins {
+			if w := (p.Indels.InsQual[i] + p.Indels.DelQual[i]) / 2; w*4*n > 50 && seen[q] == 0 {
+				t.Errorf("%s: Q%d (weight %.3g) never drawn", p.Name, q, w)
+			}
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("quality weights for 4 values accepted with 3 bins")
+		}
+	}()
+	NewIndelModel(testIndels, []byte{2, 11, 37})
 }
 
 // A model without errors makes none and draws nothing.
