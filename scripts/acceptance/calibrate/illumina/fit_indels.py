@@ -1,13 +1,15 @@
 """Fit the indel-error model of internal/genomics/illumina to the tables of
 `illumina_stats.py indels` (#30).
 
-Run with `python3 -I fit_indels.py RESULTS GO_FILE SHAPE NAME=DIR... [@DIR...] [%DIR=NAME]`:
+Run with `python3 -I fit_indels.py RESULTS GO_FILE SHAPE NAME=DIR... [@DIR...] [%DIR=NAME] [bins=Q,Q,...]`:
 RESULTS is the directory of the measured runs (one subdirectory each),
 SHAPE the subdirectory the shape of the model is fitted to (the pooled
 runs), each NAME=DIR a profile and the subdirectory of the run (or pool)
 it was fitted to, and each @DIR a held-out run, compared with the shape's
-expectation (not fitted). Writes RESULTS/indel_fit.tsv and GO_FILE (the
-profiles' IndelParams, gofmt'd by the caller).
+expectation (not fitted), and bins= the quality values of the profiles
+(QualityParams.Bins, #39; default NovaSeq 6000's 2,11,25,37), over which
+the qualities at the errors are tabulated. Writes RESULTS/indel_fit.tsv and
+GO_FILE (the profiles' IndelParams, gofmt'd by the caller).
 
 Model (see IndelParams in internal/genomics/illumina): an indel error is
 a slip in a homopolymer run (per run, by its length h), a slip of whole
@@ -48,7 +50,7 @@ LONG_RUN = 10  # homopolymer runs of this length or more have their own sizes
 SIZE_CAP = 30  # sizes are tabulated up to this many bases (units)
 RATE_CAP = 0.25
 RECOV_CLAMP = 2.0
-BINS = (2, 11, 25, 37)
+BINS = (2, 11, 25, 37)  # NovaSeq 6000; bins= on the command line for other profiles
 
 
 def read_tsv(path):
@@ -139,13 +141,15 @@ def sizes(d, op, cls, sel):
     return [x / tot for x in n] if tot else [1.0], tot
 
 
-def quals(d):
+def quals(d, bins):
     rows = [r for r in read_tsv(os.path.join(d, "indel_quality.tsv")) if r["mate"] == "both"]
     out = {}
     for col in ("inserted_bases", "deletion_flank_bases"):
         n = {int(r["phred"]): int(r[col]) for r in rows}
         tot = sum(n.values())
-        out[col] = [n.get(q, 0) / tot for q in BINS]
+        if set(n) - set(bins):
+            raise SystemExit(f"{d}: qualities {sorted(set(n) - set(bins))} at indel errors are not in the bins {bins}")
+        out[col] = [n.get(q, 0) / tot for q in bins]
     return out
 
 
@@ -230,7 +234,11 @@ def main(argv):
     if len(argv) < 5:
         raise SystemExit(__doc__)
     results, go_path, shape_dir = argv[1], argv[2], argv[3]
-    profs = [a.split("=", 1) for a in argv[4:] if a[0] not in "@%"]
+    bins = BINS
+    for a in argv[4:]:
+        if a.startswith("bins="):
+            bins = tuple(int(x) for x in a[5:].split(","))
+    profs = [a.split("=", 1) for a in argv[4:] if a[0] not in "@%" and not a.startswith("bins=")]
     checks = [a[1:] for a in argv[4:] if a.startswith("@")]
     recov = [a[1:].split("=", 1) for a in argv[4:] if a.startswith("%")]
     sd = os.path.join(results, shape_dir)
@@ -245,9 +253,9 @@ def main(argv):
         sz[(op, "bg", 0)], n3 = sizes(sd, op, "bg", lambda c: True)
         out += [["sizes_events", op, cls, "", n] for cls, n in (("hp<10", n0), ("hp10+", n1), ("str", n2), ("bg", n3))]
     out += dependence(sd)
-    q = quals(sd)
-    out += [["quality", "inserted", BINS[i], "", f"{v:.6g}"] for i, v in enumerate(q["inserted_bases"])]
-    out += [["quality", "deletion_flank", BINS[i], "", f"{v:.6g}"] for i, v in enumerate(q["deletion_flank_bases"])]
+    q = quals(sd, bins)
+    out += [["quality", "inserted", bins[i], "", f"{v:.6g}"] for i, v in enumerate(q["inserted_bases"])]
+    out += [["quality", "deletion_flank", bins[i], "", f"{v:.6g}"] for i, v in enumerate(q["deletion_flank_bases"])]
 
     # Runs no profile is fitted to: their measured errors against the
     # shape's (the pooled profile's) expectation on their opportunities.
@@ -322,7 +330,13 @@ def main(argv):
         def table(op, cls, x0, cap):
             return go_floats([float(f"{model[(op, cls, x)] * scale[op]:.6g}") for x in range(x0, cap + 1)])
 
-        var = "profilePOOLED" if name.endswith("-pooled") else "profile" + sub.upper()
+        # novaseq6000-pooled is profilePOOLED; another pooled profile is
+        # named for itself (hiseqx-pooled: profileHISEQXPOOLED, #39)
+        var = "profile" + sub.upper()
+        if name == "novaseq6000-pooled":
+            var = "profilePOOLED"
+        elif name.endswith("-pooled"):
+            var = "profile" + name.replace("-", "").upper()
         go.append(f"""	// {name}: {sub}, insertions ×{scale['I']:.4g} and deletions ×{scale['D']:.4g} of the shape.
 	{var}.Indels = IndelParams{{
 		HPIns:  {table('I', 'hp', 1, HP_CAP)},
@@ -337,8 +351,8 @@ def main(argv):
 		STRDelSize: {go_floats(sz[('D', 'str', 0)])},
 		BgInsSize:  {go_floats(sz[('I', 'bg', 0)])},
 		BgDelSize:  {go_floats(sz[('D', 'bg', 0)])},
-		InsQual: [4]float64{{{", ".join(f"{v:.6g}" for v in q["inserted_bases"])}}},
-		DelQual: [4]float64{{{", ".join(f"{v:.6g}" for v in q["deletion_flank_bases"])}}},
+		InsQual: []float64{{{", ".join(f"{v:.6g}" for v in q["inserted_bases"])}}},
+		DelQual: []float64{{{", ".join(f"{v:.6g}" for v in q["deletion_flank_bases"])}}},
 	}}""")
     with open(os.path.join(results, "indel_fit.tsv"), "w", encoding="ascii") as f:
         f.write("section\tkey\tclass\tparameter\tvalue\n")
@@ -350,14 +364,14 @@ def main(argv):
                       f"// generated with the model (insertions ×{factor[('I', 'bg')]:.4g}, deletions ×{factor[('D', 'bg')]:.4g})")
     with open(go_path, "w", encoding="utf-8") as f:
         f.write(f"""// Code generated by scripts/acceptance/calibrate/illumina/fit_indels.py from
-// scripts/acceptance/calibrate/illumina/results/indels; DO NOT EDIT.
+// scripts/acceptance/calibrate/illumina/results/{os.path.basename(os.path.normpath(results))}; DO NOT EDIT.
 
 package illumina
 
 // The indel-error models of the profiles (#30): the shape fitted to
 // {shape_dir} (the fitted runs pooled), each profile's insertion and deletion rates
 // scaled to its run's measured ones{recov_note}
-// (results/indels/indel_fit.tsv).
+// (results/{os.path.basename(os.path.normpath(results))}/indel_fit.tsv).
 func init() {{
 """ + "\n".join(go) + "\n}\n")
 

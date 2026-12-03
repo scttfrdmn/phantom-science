@@ -90,7 +90,7 @@ func recoveryFactors(t *testing.T) map[[2]string]float64 {
 // generator draws at the model's rates) and TestCalibration_IndelClosedLoop
 // (generated reads measured the same way) this ties the generated rate to
 // the measured one.
-func TestCalibration_IndelRatesMatchNovaSeq(t *testing.T) {
+func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 	recovery := recoveryFactors(t)
 	found := func(op, cls string, x int) float64 {
 		g := "bg"
@@ -191,8 +191,8 @@ var testIndels = IndelParams{
 	STRDelSize: []float64{0.75, 0.25},
 	BgInsSize:  []float64{0.5, 0.3, 0.2},
 	BgDelSize:  []float64{0, 0.6, 0.4},
-	InsQual:    [4]float64{0, 0.3, 0.1, 0.6},
-	DelQual:    [4]float64{0, 0.5, 0.2, 0.3},
+	InsQual:    []float64{0, 0.3, 0.1, 0.6},
+	DelQual:    []float64{0, 0.5, 0.2, 0.3},
 }
 
 // repeatTemplate returns a template of homopolymer runs of 1-20 bases and
@@ -245,7 +245,7 @@ func apply(t []byte, read []byte, edits []Indel, n int) []byte {
 // background base; thinned (short runs and tracts) and directly drawn
 // alike; with the sizes of the model.
 func TestIndelModel_ClassRates(t *testing.T) {
-	m := NewIndelModel(testIndels)
+	m := NewIndelModel(testIndels, NovaSeqBins)
 	r := rand.New(rand.NewPCG(30, 1)) // #nosec G404 -- test stream
 	tmpl := repeatTemplate(r)
 	// opportunities per template, from the walk's own view
@@ -362,10 +362,10 @@ func unitLen(t []byte, i int) int {
 // repeats); ReadOffset and TemplateUsed follow the errors; Qualities
 // redraws the qualities at the errors from InsQual and DelQual.
 func TestIndelModel_ReadsTemplateWithErrors(t *testing.T) {
-	m := NewIndelModel(testIndels)
+	m := NewIndelModel(testIndels, NovaSeqBins)
 	r := rand.New(rand.NewPCG(30, 2)) // #nosec G404 -- test stream
 	tmpl := repeatTemplate(r)
-	var insQ, delQ [4]int
+	insQ, delQ := make([]int, 4), make([]int, 4)
 	withErrors := 0
 	for range 20000 {
 		const n = 151
@@ -424,13 +424,13 @@ func TestIndelModel_ReadsTemplateWithErrors(t *testing.T) {
 		t.Fatalf("only %d reads with errors", withErrors)
 	}
 	for name, c := range map[string]struct {
-		got  [4]int
-		want [4]float64
+		got  []int
+		want []float64
 	}{"inserted": {insQ, testIndels.InsQual}, "deletion flank": {delQ, testIndels.DelQual}} {
 		tot := c.got[0] + c.got[1] + c.got[2] + c.got[3]
 		for i := range c.want {
 			if !binomialOK(c.got[i], tot, c.want[i], 4) {
-				t.Errorf("%s bases: %d of %d at Q%d, want %.2f", name, c.got[i], tot, Bins[i], c.want[i])
+				t.Errorf("%s bases: %d of %d at Q%d, want %.2f", name, c.got[i], tot, NovaSeqBins[i], c.want[i])
 			}
 		}
 	}
@@ -460,7 +460,7 @@ func overlaps(edits []Indel, e Indel) bool {
 // the read the read is still n bases, made of template bases with errors;
 // a read of the whole template (n < 0) changes length by its errors.
 func TestIndelModel_ShortTemplates(t *testing.T) {
-	m := NewIndelModel(testIndels)
+	m := NewIndelModel(testIndels, NovaSeqBins)
 	r := rand.New(rand.NewPCG(30, 3)) // #nosec G404 -- test stream
 	tmpl := repeatTemplate(r)
 	for i := range 5000 {
@@ -498,7 +498,7 @@ func TestIndelModel_ShortTemplates(t *testing.T) {
 func TestIndelParams_Profiles(t *testing.T) {
 	for _, p := range profiles {
 		ip := p.Indels
-		if !ip.Enabled() || NewIndelModel(ip) == nil {
+		if !ip.Enabled() || NewIndelModel(ip, p.Bins()) == nil {
 			t.Fatalf("%s: no indel model", p.Name)
 		}
 		for name, tab := range map[string][]float64{"HPIns": ip.HPIns, "HPDel": ip.HPDel, "STRIns": ip.STRIns, "STRDel": ip.STRDel} {
@@ -516,7 +516,7 @@ func TestIndelParams_Profiles(t *testing.T) {
 		}
 		for name, d := range map[string][]float64{"HPInsSize0": ip.HPInsSize[0], "HPInsSize1": ip.HPInsSize[1], "HPDelSize0": ip.HPDelSize[0],
 			"HPDelSize1": ip.HPDelSize[1], "STRInsSize": ip.STRInsSize, "STRDelSize": ip.STRDelSize, "BgInsSize": ip.BgInsSize, "BgDelSize": ip.BgDelSize,
-			"InsQual": ip.InsQual[:], "DelQual": ip.DelQual[:]} {
+			"InsQual": ip.InsQual, "DelQual": ip.DelQual} {
 			s := 0.0
 			for _, x := range d {
 				s += x
@@ -530,7 +530,7 @@ func TestIndelParams_Profiles(t *testing.T) {
 
 // A model without errors makes none and draws nothing.
 func TestIndelModel_Disabled(t *testing.T) {
-	if m := NewIndelModel(IndelParams{}); m != nil {
+	if m := NewIndelModel(IndelParams{}, nil); m != nil {
 		t.Fatal("empty parameters gave a model")
 	}
 	var m *IndelModel
@@ -546,7 +546,7 @@ func TestIndelModel_Disabled(t *testing.T) {
 
 // Read is a pure function of the stream.
 func TestIndelModel_Deterministic(t *testing.T) {
-	m := NewIndelModel(profilePOOLED.Indels)
+	m := NewIndelModel(profilePOOLED.Indels, profilePOOLED.Bins())
 	tmpl := repeatTemplate(rand.New(rand.NewPCG(5, 5))) // #nosec G404 -- test data
 	for s := range uint64(200) {
 		a, ea := m.Read(rand.New(rand.NewPCG(s, 9)), tmpl, 151, nil) // #nosec G404 -- test stream

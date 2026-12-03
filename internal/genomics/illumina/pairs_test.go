@@ -75,7 +75,7 @@ func TestPairs_ClassesFollowJoint(t *testing.T) {
 // (pair_summary.tsv), where independent mates have none; and each mate
 // keeps its mean quality (within 4 standard errors of the independent
 // draw).
-func TestCalibration_MateCouplingMatchesNovaSeq(t *testing.T) {
+func TestCalibration_MateCouplingMatchesRun(t *testing.T) {
 	forProfiles(t, testMateCoupling)
 }
 

@@ -61,7 +61,7 @@ func readRecords(t *testing.T, path string) []fqRecord {
 func requireBinnedQualities(t *testing.T, recs []fqRecord) {
 	t.Helper()
 	ok := map[byte]bool{}
-	for _, q := range illumina.Bins {
+	for _, q := range illumina.NovaSeqBins {
 		ok['!'+q] = true
 	}
 	seen := map[byte]int{}

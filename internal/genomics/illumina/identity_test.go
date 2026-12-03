@@ -85,8 +85,10 @@ func paramDigest(p *Profile) string {
 	st := p.Stats
 	d.f(st.MeanQ[:]...)
 	d.f(st.FracQ30[:]...)
-	d.f(st.FracQ11[:]...)
-	d.f(st.FracQ25[:]...)
+	v0 := st.statLower(0)
+	d.f(v0[:]...)
+	v1 := st.statLower(1)
+	d.f(v1[:]...)
 	d.f(st.InsertMedian, st.InsertMean, st.InsertSD)
 	for _, q := range []QualityParams{p.Read1, p.Read2} {
 		d.b(q.binValues())
@@ -217,7 +219,7 @@ func outputDigest(p *Profile) string {
 		k1, k2 := p.Pairs.Classes(float64(i) / 20000)
 		d.i(k1, k2)
 	}
-	m := NewIndelModel(p.Indels)
+	m := indelModel(p)
 	r, sr = newRand(400), newRand(401)
 	for range 3000 {
 		t := identitySeq(sr, 420)

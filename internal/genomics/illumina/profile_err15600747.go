@@ -19,39 +19,45 @@ var profileERR15600747 = Profile{
 	},
 	Stats: RunStats{
 		MeanQ: [2]float64{34.57, 34.31}, FracQ30: [2]float64{0.8645, 0.8551},
-		FracQ11: [2]float64{0.0575, 0.06814}, FracQ25: [2]float64{0.07796, 0.07679},
+		FracLower:    [][2]float64{{0.0575, 0.06814}, {0.07796, 0.07679}},
 		InsertMedian: 361, InsertMean: 387.813, InsertSD: 149.117,
 	},
 	Read1: QualityParams{
-		Knots:    []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
-		Low:      []float64{0.040095, 0.049755, 0.04626, 0.0363726, 0.0287072, 0.0226184, 0.0282105, 0.0277168, 0.0353074, 0.038486, 0.0423474, 0.0473311, 0.0511129, 0.0558286, 0.0630063, 0.067965, 0.0741472, 0.0773249, 0.0909383, 0.101793},
-		Mid:      []float64{0.07104, 0.08158, 0.07684, 0.0662903, 0.0599884, 0.0519553, 0.0589622, 0.060243, 0.0633328, 0.0658631, 0.0691523, 0.0723784, 0.0749481, 0.0769942, 0.0822678, 0.0847542, 0.0884413, 0.0896194, 0.0983163, 0.104},
-		FinalLow: 0.972661, FinalMid: 0.970339,
-		Classes: []ReadClass{
-			{Weight: 0.223573, Low: 0.0895752, Mid: 0.296602, Context: read1ContextERR15600747[0]},
-			{Weight: 0.313443, Low: 0.31949, Mid: 0.681679, Context: read1ContextERR15600747[1]},
-			{Weight: 0.214435, Low: 0.840568, Mid: 1.2032, Context: read1ContextERR15600747[2]},
-			{Weight: 0.141241, Low: 1.81181, Mid: 1.7434, Context: read1ContextERR15600747[3]},
-			{Weight: 0.0792447, Low: 3.43116, Mid: 2.04261, Context: read1ContextERR15600747[4]},
-			{Weight: 0.0280641, Low: 6.12105, Mid: 1.9209, Context: read1ContextERR15600747[5]},
+		Bins:  []byte{2, 11, 25, 37},
+		Knots: []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
+		Frac: [][]float64{
+			{0.040095, 0.049755, 0.04626, 0.0363726, 0.0287072, 0.0226184, 0.0282105, 0.0277168, 0.0353074, 0.038486, 0.0423474, 0.0473311, 0.0511129, 0.0558286, 0.0630063, 0.067965, 0.0741472, 0.0773249, 0.0909383, 0.101793}, // Q11
+			{0.07104, 0.08158, 0.07684, 0.0662903, 0.0599884, 0.0519553, 0.0589622, 0.060243, 0.0633328, 0.0658631, 0.0691523, 0.0723784, 0.0749481, 0.0769942, 0.0822678, 0.0847542, 0.0884413, 0.0896194, 0.0983163, 0.104},     // Q25
 		},
-		StickLow: 0.0452041, StickMid: 0.0102595,
+		Final: []float64{0.972661, 0.970339},
+		Classes: []ReadClass{
+			{Weight: 0.223573, Mult: []float64{0.0895752, 0.296602}, Context: read1ContextERR15600747[0]},
+			{Weight: 0.313443, Mult: []float64{0.31949, 0.681679}, Context: read1ContextERR15600747[1]},
+			{Weight: 0.214435, Mult: []float64{0.840568, 1.2032}, Context: read1ContextERR15600747[2]},
+			{Weight: 0.141241, Mult: []float64{1.81181, 1.7434}, Context: read1ContextERR15600747[3]},
+			{Weight: 0.0792447, Mult: []float64{3.43116, 2.04261}, Context: read1ContextERR15600747[4]},
+			{Weight: 0.0280641, Mult: []float64{6.12105, 1.9209}, Context: read1ContextERR15600747[5]},
+		},
+		Stick:  []float64{0.0452041, 0.0102595},
 		NoCall: 5.91667e-06,
 	},
 	Read2: QualityParams{
-		Knots:    []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
-		Low:      []float64{0.03429, 0.035055, 0.03735, 0.0389823, 0.0380287, 0.0338357, 0.0399071, 0.0403229, 0.0449001, 0.0494741, 0.0542796, 0.0579399, 0.0636149, 0.0686005, 0.0738498, 0.0797051, 0.0851573, 0.0914475, 0.0991526, 0.110227},
-		Mid:      []float64{0.06633, 0.04995, 0.052445, 0.0558821, 0.0550496, 0.0514546, 0.0567413, 0.0564799, 0.0607267, 0.0643618, 0.0679153, 0.0702762, 0.0739501, 0.0775745, 0.0815952, 0.0856951, 0.0884544, 0.0928651, 0.0973501, 0.104309},
-		FinalLow: 1.00534, FinalMid: 1.01463,
-		Classes: []ReadClass{
-			{Weight: 0.286826, Low: 0.0691957, Mid: 0.292067, Context: read2ContextERR15600747[0]},
-			{Weight: 0.307858, Low: 0.283192, Mid: 0.738032, Context: read2ContextERR15600747[1]},
-			{Weight: 0.188969, Low: 0.83729, Mid: 1.33262, Context: read2ContextERR15600747[2]},
-			{Weight: 0.114049, Low: 1.96443, Mid: 1.88114, Context: read2ContextERR15600747[3]},
-			{Weight: 0.0672521, Low: 3.94439, Mid: 2.1668, Context: read2ContextERR15600747[4]},
-			{Weight: 0.0350454, Low: 7.00343, Mid: 2.19517, Context: read2ContextERR15600747[5]},
+		Bins:  []byte{2, 11, 25, 37},
+		Knots: []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
+		Frac: [][]float64{
+			{0.03429, 0.035055, 0.03735, 0.0389823, 0.0380287, 0.0338357, 0.0399071, 0.0403229, 0.0449001, 0.0494741, 0.0542796, 0.0579399, 0.0636149, 0.0686005, 0.0738498, 0.0797051, 0.0851573, 0.0914475, 0.0991526, 0.110227}, // Q11
+			{0.06633, 0.04995, 0.052445, 0.0558821, 0.0550496, 0.0514546, 0.0567413, 0.0564799, 0.0607267, 0.0643618, 0.0679153, 0.0702762, 0.0739501, 0.0775745, 0.0815952, 0.0856951, 0.0884544, 0.0928651, 0.0973501, 0.104309}, // Q25
 		},
-		StickLow: 0.0367417, StickMid: 0.00702138,
+		Final: []float64{1.00534, 1.01463},
+		Classes: []ReadClass{
+			{Weight: 0.286826, Mult: []float64{0.0691957, 0.292067}, Context: read2ContextERR15600747[0]},
+			{Weight: 0.307858, Mult: []float64{0.283192, 0.738032}, Context: read2ContextERR15600747[1]},
+			{Weight: 0.188969, Mult: []float64{0.83729, 1.33262}, Context: read2ContextERR15600747[2]},
+			{Weight: 0.114049, Mult: []float64{1.96443, 1.88114}, Context: read2ContextERR15600747[3]},
+			{Weight: 0.0672521, Mult: []float64{3.94439, 2.1668}, Context: read2ContextERR15600747[4]},
+			{Weight: 0.0350454, Mult: []float64{7.00343, 2.19517}, Context: read2ContextERR15600747[5]},
+		},
+		Stick:  []float64{0.0367417, 0.00702138},
 		NoCall: 5.91667e-06,
 	},
 	Pairs: PairParams{Joint: [][]float64{
@@ -63,9 +69,12 @@ var profileERR15600747 = Profile{
 		{0.00140567, 0.00243036, 0.00311619, 0.00421715, 0.00720976, 0.00968498},
 	}},
 	Errors: ErrorParams{
-		High:     7.21482e-05,
-		MidEarly: 0.00068685, MidLate: -0.00388661, MidTau: -150.0,
-		LowEarly: 0.039904, LowLate: 0.152292, LowTau: 100.0,
+		Bins: []byte{2, 11, 25, 37},
+		Top:  7.21482e-05,
+		Lower: []RateCurve{
+			{Early: 0.039904, Late: 0.152292, Tau: 100.0},       // Q11
+			{Early: 0.00068685, Late: -0.00388661, Tau: -150.0}, // Q25
+		},
 		BaseFactor: [4]float64{1.01717, 1.09881, 0.80863, 1.04715},
 		Matrix: [4][4]float64{
 			{0, 0.621606, 0.103087, 0.275308},   // A
@@ -118,8 +127,9 @@ var contextFreqERR15600747 = [256]float64{
 	0.005196, 0.003709, 0.004502, 0.005503, 0.007609, 0.00713, 0.007133, 0.01465,
 }
 
-// read1ContextERR15600747[k] are the context factors of read 1's class k: P(Q11)
-// and P(Q25) at a cycle are multiplied by Low and Mid of the cycle's context.
+// read1ContextERR15600747[k] are the context factors of read 1's class k: the
+// probabilities of the lower bins (Q11, Q25) at a cycle are multiplied by F of
+// the cycle's context.
 var read1ContextERR15600747 = [...]*ContextFactors{
 	NewContextFactors(&contextFreqERR15600747,
 		[256]float64{
@@ -537,8 +547,9 @@ var read1ContextERR15600747 = [...]*ContextFactors{
 		}),
 }
 
-// read2ContextERR15600747[k] are the context factors of read 2's class k: P(Q11)
-// and P(Q25) at a cycle are multiplied by Low and Mid of the cycle's context.
+// read2ContextERR15600747[k] are the context factors of read 2's class k: the
+// probabilities of the lower bins (Q11, Q25) at a cycle are multiplied by F of
+// the cycle's context.
 var read2ContextERR15600747 = [...]*ContextFactors{
 	NewContextFactors(&contextFreqERR15600747,
 		[256]float64{

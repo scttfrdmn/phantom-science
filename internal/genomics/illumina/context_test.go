@@ -3,6 +3,7 @@
 package illumina
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"strconv"
@@ -142,98 +143,111 @@ func pickIndex(r *rand.Rand, w []float64) int {
 }
 
 // contextCounts are quality-bin counts by context: per mate, by 4-base
-// context index (interior cycles) and by called base.
+// context index (interior cycles) and by called base, bins indexed as in
+// the profile's Bins.
 type contextCounts struct {
-	ctx  [2][256][4]float64
-	base [2][4][4]float64
-	// same and from count adjacent-cycle repeats of each bin.
-	same, from [2][4]float64
+	bins []byte
+	ctx  [2][256][]float64
+	base [2][4][]float64
 }
 
-// realContext loads the measured counts of context_quals.tsv.
-func realContext(t *testing.T) *contextCounts {
-	t.Helper()
-	cc := &contextCounts{}
-	for _, r := range readTSV(t, "context_quals.tsv") {
-		m := int(num(t, r["mate"])) - 1
-		var v [4]float64
-		for b, q := range Bins {
-			v[b] = count(t, r["Q"+strconv.Itoa(int(q))])
+func newContextCounts(bins []byte) *contextCounts {
+	cc := &contextCounts{bins: bins}
+	for m := range 2 {
+		for x := range 256 {
+			cc.ctx[m][x] = make([]float64, len(bins))
 		}
-		if x := ContextIndex(r["prev2"][0], r["prev"][0], r["base"][0], r["next"][0]); x >= 0 {
-			addBins(&cc.ctx[m][x], v)
-		}
-		if i := baseIndex[r["base"][0]]; i >= 0 {
-			addBins(&cc.base[m][i], v)
+		for b := range 4 {
+			cc.base[m][b] = make([]float64, len(bins))
 		}
 	}
 	return cc
 }
 
-func addBins(a *[4]float64, v [4]float64) {
+// realContext loads the measured counts of context_quals.tsv.
+func realContext(t *testing.T, bins []byte) *contextCounts {
+	t.Helper()
+	cc := newContextCounts(bins)
+	v := make([]float64, len(bins))
+	for _, r := range readTSV(t, "context_quals.tsv") {
+		m := int(num(t, r["mate"])) - 1
+		for b, q := range bins {
+			v[b] = count(t, r["Q"+strconv.Itoa(int(q))])
+		}
+		if x := ContextIndex(r["prev2"][0], r["prev"][0], r["base"][0], r["next"][0]); x >= 0 {
+			addBins(cc.ctx[m][x], v)
+		}
+		if i := baseIndex[r["base"][0]]; i >= 0 {
+			addBins(cc.base[m][i], v)
+		}
+	}
+	return cc
+}
+
+func addBins(a, v []float64) {
 	for i := range a {
 		a[i] += v[i]
 	}
 }
 
-// genContext tallies the qualities QualitiesFor gives humanBases reads.
+// genContext tallies the qualities QualitiesFor gives humanBasesMate reads.
 func genContext(p QualityParams, m int, seed uint64, reads, n int, cc *contextCounts) {
 	r, sr := newRand(seed), newRand(seed+1)
 	for range reads {
 		seq := humanBasesMate(sr, n, m)
 		q := p.QualitiesFor(r, seq)
 		for c, v := range q {
-			var one [4]float64
-			one[binIndex(v)] = 1
+			i := binIn(cc.bins, v)
 			if c >= 2 && c+1 < n {
-				addBins(&cc.ctx[m][ContextIndex(seq[c-2], seq[c-1], seq[c], seq[c+1])], one)
+				cc.ctx[m][ContextIndex(seq[c-2], seq[c-1], seq[c], seq[c+1])][i]++
 			}
-			addBins(&cc.base[m][baseIndex[seq[c]]], one)
-			if c > 0 {
-				j := binIndex(q[c-1])
-				cc.from[m][j]++
-				if q[c-1] == v {
-					cc.same[m][j]++
-				}
-			}
+			cc.base[m][baseIndex[seq[c]]][i]++
 		}
 	}
 }
 
-func meanQ(v [4]float64) float64 {
+func (cc *contextCounts) meanQ(v []float64) float64 {
 	s, n := 0.0, 0.0
 	for i, x := range v {
-		s += float64(Bins[i]) * x
+		s += float64(cc.bins[i]) * x
 		n += x
 	}
 	return s / n
 }
 
-func binFrac(v [4]float64, i int) float64 { return v[i] / (v[0] + v[1] + v[2] + v[3]) }
+func binFrac(v []float64, i int) float64 {
+	n := 0.0
+	for _, x := range v {
+		n += x
+	}
+	return v[i] / n
+}
 
 // Generated qualities depend on the base and its context as measured in
 // the profile's run (#35; the tolerances below are DRR276626's, see
-// contextTol for the other runs). Per base: mean Q within 0.05 (read 1) and 0.09 (read 2)
-// of the measured value, P(Q11) within 10 % and 12 %, P(Q25) within 4 %,
-// and the spread of mean Q over the four bases within 25 % of the measured
-// spread (0.27 and 0.35; the model without contexts has none). Over the
-// 256 4-base contexts the generated P(Q25) follows the measured one
-// (r > 0.95 and 0.88, mean relative difference < 8 %). P(Q11) follows it
-// less closely (r > 0.6 and 0.25, mean relative difference < 16 % and
-// 26 %): most Q11 calls are in poor reads, and in the measured reads poor
-// reads are commoner where the sequence is GC-rich or has a long
-// homopolymer (and, on read 2, poly-G), which the model, whose read
-// classes do not depend on the sequence, does not reproduce
-// (class_reads.tsv). The test reads (humanBasesMate) have the measured
-// 4-mer composition and spread of read GC and longest homopolymer, and no
-// sequencing errors, so their called bases are the true bases.
-func TestCalibration_ContextMatchesNovaSeq(t *testing.T) {
+// contextTol for the other runs). Per base: mean Q within 0.05 (read 1) and
+// 0.09 (read 2) of the measured value, P(Q11) within 10 % and 12 %, P(Q25)
+// within 4 %, and the spread of mean Q over the four bases within 25 % of
+// the measured spread (0.27 and 0.35; the model without contexts has
+// none). Over the 256 4-base contexts the generated P(Q25) follows the
+// measured one (r > 0.95 and 0.88, mean relative difference < 8 %). P(Q11)
+// follows it less closely (r > 0.6 and 0.25, mean relative difference
+// < 16 % and 26 %): most Q11 calls are in poor reads, and in the measured
+// reads poor reads are commoner where the sequence is GC-rich or has a long
+// homopolymer (and, on read 2, poly-G), which the model, whose read classes
+// do not depend on the sequence, does not reproduce (class_reads.tsv). The
+// test reads (humanBasesMate) have the measured 4-mer composition and
+// spread of read GC and longest homopolymer, and no sequencing errors, so
+// their called bases are the true bases.
+func TestCalibration_ContextMatchesRun(t *testing.T) {
 	forProfiles(t, testContextMatches)
 }
 
 func testContextMatches(t *testing.T, pr *Profile) {
-	real := realContext(t)
-	gen := &contextCounts{}
+	bins := pr.Bins()
+	nl := len(bins) - 2
+	real := realContext(t, bins)
+	gen := newContextCounts(bins)
 	const reads = 100000
 	for m, p := range []QualityParams{pr.Read1, pr.Read2} {
 		genContext(p, m, uint64(20+m), reads, pr.Run.ReadLength, gen)
@@ -243,33 +257,36 @@ func testContextMatches(t *testing.T, pr *Profile) {
 		lo, hi := [2]float64{99, 99}, [2]float64{}
 		for b := range 4 {
 			rv, gv := real.base[m][b], gen.base[m][b]
-			t.Logf("read %d %c: mean Q %.3f (measured %.3f), P(Q11) %.5f (%.5f), P(Q25) %.5f (%.5f)", m+1, acgt[b],
-				meanQ(gv), meanQ(rv), binFrac(gv, 1), binFrac(rv, 1), binFrac(gv, 2), binFrac(rv, 2))
-			if math.Abs(meanQ(gv)-meanQ(rv)) > tol[m].meanQ {
-				t.Errorf("read %d %c: mean Q %.3f, measured %.3f", m+1, acgt[b], meanQ(gv), meanQ(rv))
+			var line strings.Builder
+			for i := 1; i <= nl; i++ {
+				fmt.Fprintf(&line, ", P(Q%d) %.5f (%.5f)", bins[i], binFrac(gv, i), binFrac(rv, i))
 			}
-			for i, rel := range [3]float64{0, tol[m].low, tol[m].mid} {
-				if i == 0 {
-					continue
-				}
-				if g, w := binFrac(gv, i), binFrac(rv, i); math.Abs(g-w) > rel*w {
-					t.Errorf("read %d %c: P(Q%d) %.5f, measured %.5f", m+1, acgt[b], Bins[i], g, w)
+			t.Logf("read %d %c: mean Q %.3f (measured %.3f)%s", m+1, acgt[b], gen.meanQ(gv), real.meanQ(rv), line.String())
+			if math.Abs(gen.meanQ(gv)-real.meanQ(rv)) > tol[m].meanQ {
+				t.Errorf("read %d %c: mean Q %.3f, measured %.3f", m+1, acgt[b], gen.meanQ(gv), real.meanQ(rv))
+			}
+			for i := 1; i <= nl; i++ {
+				if g, w := binFrac(gv, i), binFrac(rv, i); math.Abs(g-w) > tol[m].rel[i-1]*w {
+					t.Errorf("read %d %c: P(Q%d) %.5f, measured %.5f", m+1, acgt[b], bins[i], g, w)
 				}
 			}
-			for i, v := range [2]float64{meanQ(rv), meanQ(gv)} {
+			for i, v := range [2]float64{real.meanQ(rv), gen.meanQ(gv)} {
 				lo[i], hi[i] = min(lo[i], v), max(hi[i], v)
 			}
 		}
 		spreadReal, spreadGen := hi[0]-lo[0], hi[1]-lo[1]
 		t.Logf("read %d: spread of mean Q over bases %.3f (measured %.3f)", m+1, spreadGen, spreadReal)
-		if math.Abs(spreadGen-spreadReal) > 0.25*spreadReal {
+		if math.Abs(spreadGen-spreadReal) > tol[m].spread*spreadReal {
 			t.Errorf("read %d: spread of mean Q over bases %.3f, measured %.3f", m+1, spreadGen, spreadReal)
 		}
-		for i := 1; i <= 2; i++ {
+		for i := 1; i <= nl; i++ {
 			var sx, sy, sxx, syy, sxy, sw, dev float64
 			for x := range 256 {
 				rv, gv := real.ctx[m][x], gen.ctx[m][x]
-				w := rv[0] + rv[1] + rv[2] + rv[3]
+				w := 0.0
+				for _, v := range rv {
+					w += v
+				}
 				a, b := binFrac(rv, i), binFrac(gv, i)
 				sx += w * a
 				sy += w * b
@@ -282,34 +299,40 @@ func testContextMatches(t *testing.T, pr *Profile) {
 			mx, my := sx/sw, sy/sw
 			corr := (sxy/sw - mx*my) / math.Sqrt((sxx/sw-mx*mx)*(syy/sw-my*my))
 			dev /= sw
-			t.Logf("read %d Q%d by 4-base context: r = %.3f, mean |relative difference| %.3f", m+1, Bins[i], corr, dev)
-			minR, maxDev := tol[m].midR, 0.08
-			if i == 1 {
-				minR, maxDev = tol[m].lowR, tol[m].lowDev
-			}
-			if corr < minR || dev > maxDev {
-				t.Errorf("read %d Q%d by context: r = %.3f, mean relative difference %.3f", m+1, Bins[i], corr, dev)
+			t.Logf("read %d Q%d by 4-base context: r = %.3f, mean |relative difference| %.3f", m+1, bins[i], corr, dev)
+			if corr < tol[m].r[i-1] || dev > tol[m].dev[i-1] {
+				t.Errorf("read %d Q%d by context: r = %.3f, mean relative difference %.3f", m+1, bins[i], corr, dev)
 			}
 		}
 	}
 }
 
-// ctxTol are the tolerances of TestCalibration_ContextMatchesNovaSeq for
-// one mate: of mean Q per base, P(Q11) and P(Q25) per base (relative), and
-// of P(Q11) (r, mean relative difference) and P(Q25) (r) over contexts.
-type ctxTol struct{ meanQ, low, mid, lowR, lowDev, midR float64 }
+// ctxTol are the tolerances of TestCalibration_ContextMatchesRun for
+// one mate: of mean Q per base, of the spread of mean Q over the bases
+// (relative), and per lower bin of its probability per base (relative) and
+// over contexts (least r, largest mean relative difference).
+type ctxTol struct {
+	meanQ, spread float64
+	rel, r, dev   []float64
+}
 
 // contextTol returns the tolerances of profile p, per mate. The other
-// runs' read 2 has poorer G calls than the model gives it (mean Q of G
-// 0.20 lower in DRR394916, 0.33 in ERR15600747, P(Q11) 11 % and 15 %
+// NovaSeq runs' read 2 has poorer G calls than the model gives it (mean Q
+// of G 0.20 lower in DRR394916, 0.33 in ERR15600747, P(Q11) 11 % and 15 %
 // higher): like poly-G and the GC-rich reads, a read-level effect that the
 // model's classes, which do not depend on the sequence, do not carry; its
 // P(Q25) by context follows the measured one less closely too.
 func contextTol(p *Profile) [2]ctxTol {
 	if p == &profileDRR276626 {
-		return [2]ctxTol{{0.05, 0.10, 0.04, 0.6, 0.16, 0.95}, {0.09, 0.12, 0.04, 0.25, 0.26, 0.88}}
+		return [2]ctxTol{
+			{0.05, 0.25, []float64{0.10, 0.04}, []float64{0.6, 0.95}, []float64{0.16, 0.08}},
+			{0.09, 0.25, []float64{0.12, 0.04}, []float64{0.25, 0.88}, []float64{0.26, 0.08}},
+		}
 	}
-	return [2]ctxTol{{0.07, 0.10, 0.04, 0.6, 0.16, 0.95}, {0.4, 0.18, 0.05, 0.25, 0.26, 0.78}}
+	return [2]ctxTol{
+		{0.07, 0.25, []float64{0.10, 0.04}, []float64{0.6, 0.95}, []float64{0.16, 0.08}},
+		{0.4, 0.25, []float64{0.18, 0.05}, []float64{0.25, 0.78}, []float64{0.26, 0.08}},
+	}
 }
 
 // QualitiesFor draws each cycle's bin with the probability TargetFor gives
@@ -334,24 +357,32 @@ func TestQualitiesFor_FrequenciesMatchTarget(t *testing.T) {
 		{"read 1 with N, 40 bases", Read1, []byte("ACGTNACGTTTGGGNNCCAATTGGCCAAGGTTCCAGTCGA")},
 	} {
 		n := len(tc.seq)
-		counts := make([][4]float64, n)
+		nb := len(tc.p.Bins)
+		counts := make([][]float64, n)
+		for c := range counts {
+			counts[c] = make([]float64, nb)
+		}
 		r := newRand(6)
 		for range reads {
 			for c, v := range tc.p.QualitiesFor(r, tc.seq) {
-				counts[c][binIndex(v)]++
+				counts[c][binIn(tc.p.Bins, v)]++
 			}
 		}
 		bad := 0
 		for c := range n {
 			want := tc.p.TargetFor(tc.seq, c)
-			if s := want[0] + want[1] + want[2] + want[3]; math.Abs(s-1) > 1e-12 {
-				t.Errorf("%s cycle %d: target sums to %v", tc.name, c+1, s)
+			sum := 0.0
+			for _, v := range want {
+				sum += v
 			}
-			for i := 1; i < 4; i++ {
+			if math.Abs(sum-1) > 1e-12 {
+				t.Errorf("%s cycle %d: target sums to %v", tc.name, c+1, sum)
+			}
+			for i := 1; i < nb; i++ {
 				got := counts[c][i] / reads
 				if math.Abs(got-want[i]) > 4*math.Sqrt(want[i]*(1-want[i])/reads)+0.002 {
 					bad++
-					t.Errorf("%s cycle %d (%q): P(Q%d) = %.4f, target %.4f", tc.name, c+1, tc.seq[max(c-2, 0):min(c+2, n)], Bins[i], got, want[i])
+					t.Errorf("%s cycle %d (%q): P(Q%d) = %.4f, target %.4f", tc.name, c+1, tc.seq[max(c-2, 0):min(c+2, n)], tc.p.Bins[i], got, want[i])
 				}
 			}
 			if bad > 5 {
@@ -389,32 +420,41 @@ func testContextNormalised(t *testing.T, pr *Profile) {
 			if f == nil {
 				t.Fatalf("read %d class %d has no context factors", mate+1, k)
 			}
-			var l, m float64
-			for x := range 256 {
-				l += contextFreq[x] * f.Low[x]
-				m += contextFreq[x] * f.Mid[x]
-				if f.Low[x] <= 0 || f.Mid[x] <= 0 {
-					t.Errorf("read %d class %d context %d: factors %v %v", mate+1, k, x, f.Low[x], f.Mid[x])
-				}
+			nl := len(p.Bins) - 2
+			if len(f.F) != nl {
+				t.Fatalf("read %d class %d: factors of %d lower bins, want %d", mate+1, k, len(f.F), nl)
 			}
-			if math.Abs(l/sum-1) > 5e-3 || math.Abs(m/sum-1) > 5e-3 {
-				t.Errorf("read %d class %d: factors average %.5f, %.5f; want 1", mate+1, k, l/sum, m/sum)
+			avg := make([]float64, nl)
+			for b := range nl {
+				for x := range 256 {
+					avg[b] += contextFreq[x] * f.F[b][x]
+					if f.F[b][x] <= 0 {
+						t.Errorf("read %d class %d context %d: Q%d factor %v", mate+1, k, x, p.Bins[1+b], f.F[b][x])
+					}
+				}
+				avg[b] /= sum
+				if math.Abs(avg[b]-1) > 5e-3 {
+					t.Errorf("read %d class %d: Q%d factors average %.5f; want 1", mate+1, k, p.Bins[1+b], avg[b])
+				}
 			}
 			// A known context maps to the table; unknown positions average.
 			x := ContextIndex('G', 'G', 'T', 'A')
-			if got := f.ext[contextAt([]byte("GGTA"), 2)]; math.Abs(got[0]-f.Low[x]) > 1e-12*f.Low[x] || math.Abs(got[1]-f.Mid[x]) > 1e-12*f.Mid[x] {
-				t.Errorf("read %d class %d: GGTA factors %v, table %v %v", mate+1, k, got, f.Low[x], f.Mid[x])
-			}
-			if got := f.ext[contextAt([]byte("N"), 0)]; math.Abs(got[0]-l/sum) > 1e-9 || math.Abs(got[1]-m/sum) > 1e-9 {
-				t.Errorf("read %d class %d: unknown context factors %v, want %v %v", mate+1, k, got, l/sum, m/sum)
+			known, unknown := f.at(contextAt([]byte("GGTA"), 2)), f.at(contextAt([]byte("N"), 0))
+			for b := range nl {
+				if math.Abs(known[b]-f.F[b][x]) > 1e-12*f.F[b][x] {
+					t.Errorf("read %d class %d: GGTA Q%d factor %v, table %v", mate+1, k, p.Bins[1+b], known[b], f.F[b][x])
+				}
+				if math.Abs(unknown[b]-avg[b]) > 1e-9 {
+					t.Errorf("read %d class %d: unknown context Q%d factor %v, want %v", mate+1, k, p.Bins[1+b], unknown[b], avg[b])
+				}
 			}
 			var w, acc float64
 			for b := range 4 {
 				y := ContextIndex('G', 'G', 'T', acgt[b])
 				w += contextFreq[y]
-				acc += contextFreq[y] * f.Low[y]
+				acc += contextFreq[y] * f.F[0][y]
 			}
-			if got := f.ext[contextAt([]byte("GGT"), 2)][0]; math.Abs(got-acc/w) > 1e-12 {
+			if got := f.at(contextAt([]byte("GGT"), 2))[0]; math.Abs(got-acc/w) > 1e-12 {
 				t.Errorf("read %d class %d: GGT- factor %v, want %v", mate+1, k, got, acc/w)
 			}
 		}

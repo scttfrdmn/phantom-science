@@ -2,38 +2,37 @@
 
 package illumina
 
-// Accessors of identity_test.go's canonical parameter order for the
-// four-valued model (Q2, Q11, Q25, Q37): bin 0 below the top is Q11 (Low),
-// bin 1 Q25 (Mid).
+// Accessors of identity_test.go's canonical parameter order: lower bin b is
+// Bins[1+b] (on the four-valued model the pins were taken on, bin 0 was
+// Q11, "Low", and bin 1 Q25, "Mid").
 
-func (p QualityParams) binValues() []byte { return Bins[:] }
+func (p QualityParams) binValues() []byte { return p.Bins }
 
-func (p QualityParams) lowerBins() int { return 2 }
+func (p QualityParams) lowerBins() int { return p.lower() }
 
-func (p QualityParams) frac(b int) []float64 { return [][]float64{p.Low, p.Mid}[b] }
+func (p QualityParams) frac(b int) []float64 { return p.Frac[b] }
 
-func (p QualityParams) final(b int) float64 { return [2]float64{p.FinalLow, p.FinalMid}[b] }
+func (p QualityParams) final(b int) float64 { return p.Final[b] }
 
-func (p QualityParams) stick(b int) float64 { return [2]float64{p.StickLow, p.StickMid}[b] }
+func (p QualityParams) stick(b int) float64 { return p.Stick[b] }
 
-func (k ReadClass) mult(b int) float64 { return [2]float64{k.Low, k.Mid}[b] }
+func (k ReadClass) mult(b int) float64 { return k.Mult[b] }
 
-func (f *ContextFactors) factors(b int) *[256]float64 {
-	if b == 0 {
-		return &f.Low
-	}
-	return &f.Mid
-}
+func (f *ContextFactors) factors(b int) *[256]float64 { return &f.F[b] }
 
-func (f *ContextFactors) extended(e, b int) float64 { return f.ext[e][b] }
+func (f *ContextFactors) extended(e, b int) float64 { return f.at(e)[b] }
 
-func (e ErrorParams) bins() []byte { return Bins[:] }
+func (e ErrorParams) bins() []byte { return e.Bins }
 
-func (e ErrorParams) topRate() float64 { return e.High }
+func (e ErrorParams) topRate() float64 { return e.Top }
 
 func (e ErrorParams) curve(b int) (early, late, tau float64) {
-	if b == 0 {
-		return e.LowEarly, e.LowLate, e.LowTau
-	}
-	return e.MidEarly, e.MidLate, e.MidTau
+	c := e.Lower[b]
+	return c.Early, c.Late, c.Tau
 }
+
+// statLower returns the measured fraction of lower bin b of each mate.
+func (s RunStats) statLower(b int) [2]float64 { return s.FracLower[b] }
+
+// indelModel prepares p's indel model.
+func indelModel(p *Profile) *IndelModel { return NewIndelModel(p.Indels, p.Bins()) }

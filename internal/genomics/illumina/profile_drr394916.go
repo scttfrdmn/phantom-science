@@ -19,39 +19,45 @@ var profileDRR394916 = Profile{
 	},
 	Stats: RunStats{
 		MeanQ: [2]float64{35.29, 34.6}, FracQ30: [2]float64{0.9035, 0.8693},
-		FracQ11: [2]float64{0.03966, 0.05961}, FracQ25: [2]float64{0.05688, 0.07112},
+		FracLower:    [][2]float64{{0.03966, 0.05961}, {0.05688, 0.07112}},
 		InsertMedian: 559, InsertMean: 559.028, InsertSD: 115.927,
 	},
 	Read1: QualityParams{
-		Knots:    []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
-		Low:      []float64{0.034495, 0.022865, 0.01822, 0.018023, 0.0148749, 0.0144101, 0.0148005, 0.0154879, 0.0223873, 0.0242106, 0.0282229, 0.031686, 0.0359316, 0.0386061, 0.0450959, 0.0461073, 0.0539874, 0.058354, 0.0640197, 0.0677496},
-		Mid:      []float64{0.04696, 0.042615, 0.03729, 0.037191, 0.0344949, 0.0351129, 0.0350674, 0.0377618, 0.0428988, 0.0435836, 0.0470822, 0.0505589, 0.0538321, 0.0564034, 0.0622106, 0.0628067, 0.0685654, 0.0730041, 0.076884, 0.0797204},
-		FinalLow: 1.349, FinalMid: 1.28633,
-		Classes: []ReadClass{
-			{Weight: 0.379857, Low: 0.107026, Mid: 0.33582, Context: read1ContextDRR394916[0]},
-			{Weight: 0.315679, Low: 0.39329, Mid: 0.796828, Context: read1ContextDRR394916[1]},
-			{Weight: 0.147635, Low: 1.11547, Mid: 1.54085, Context: read1ContextDRR394916[2]},
-			{Weight: 0.0882742, Low: 2.58697, Mid: 2.35944, Context: read1ContextDRR394916[3]},
-			{Weight: 0.0507136, Low: 5.26142, Mid: 2.79712, Context: read1ContextDRR394916[4]},
-			{Weight: 0.0178408, Low: 9.82697, Mid: 2.42597, Context: read1ContextDRR394916[5]},
+		Bins:  []byte{2, 11, 25, 37},
+		Knots: []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
+		Frac: [][]float64{
+			{0.034495, 0.022865, 0.01822, 0.018023, 0.0148749, 0.0144101, 0.0148005, 0.0154879, 0.0223873, 0.0242106, 0.0282229, 0.031686, 0.0359316, 0.0386061, 0.0450959, 0.0461073, 0.0539874, 0.058354, 0.0640197, 0.0677496}, // Q11
+			{0.04696, 0.042615, 0.03729, 0.037191, 0.0344949, 0.0351129, 0.0350674, 0.0377618, 0.0428988, 0.0435836, 0.0470822, 0.0505589, 0.0538321, 0.0564034, 0.0622106, 0.0628067, 0.0685654, 0.0730041, 0.076884, 0.0797204}, // Q25
 		},
-		StickLow: 0.0557334, StickMid: 0.0154094,
+		Final: []float64{1.349, 1.28633},
+		Classes: []ReadClass{
+			{Weight: 0.379857, Mult: []float64{0.107026, 0.33582}, Context: read1ContextDRR394916[0]},
+			{Weight: 0.315679, Mult: []float64{0.39329, 0.796828}, Context: read1ContextDRR394916[1]},
+			{Weight: 0.147635, Mult: []float64{1.11547, 1.54085}, Context: read1ContextDRR394916[2]},
+			{Weight: 0.0882742, Mult: []float64{2.58697, 2.35944}, Context: read1ContextDRR394916[3]},
+			{Weight: 0.0507136, Mult: []float64{5.26142, 2.79712}, Context: read1ContextDRR394916[4]},
+			{Weight: 0.0178408, Mult: []float64{9.82697, 2.42597}, Context: read1ContextDRR394916[5]},
+		},
+		Stick:  []float64{0.0557334, 0.0154094},
 		NoCall: 0.0,
 	},
 	Read2: QualityParams{
-		Knots:    []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
-		Low:      []float64{0.030115, 0.028075, 0.028275, 0.0273373, 0.0274535, 0.0278411, 0.0305868, 0.0308651, 0.0346898, 0.0404258, 0.0452275, 0.0486137, 0.0545955, 0.0608935, 0.064155, 0.0725548, 0.0735967, 0.0815763, 0.0899589, 0.104609},
-		Mid:      []float64{0.050005, 0.050305, 0.046575, 0.0450018, 0.0460011, 0.0449737, 0.0490382, 0.0475179, 0.0506278, 0.0554888, 0.0601929, 0.062607, 0.067876, 0.0729366, 0.0751489, 0.0819349, 0.0831515, 0.0888337, 0.0941484, 0.104756},
-		FinalLow: 1.21058, FinalMid: 1.15676,
-		Classes: []ReadClass{
-			{Weight: 0.298641, Low: 0.110062, Mid: 0.365276, Context: read2ContextDRR394916[0]},
-			{Weight: 0.361031, Low: 0.397988, Mid: 0.822723, Context: read2ContextDRR394916[1]},
-			{Weight: 0.187803, Low: 1.09782, Mid: 1.44869, Context: read2ContextDRR394916[2]},
-			{Weight: 0.0908709, Low: 2.57714, Mid: 2.06134, Context: read2ContextDRR394916[3]},
-			{Weight: 0.0489021, Low: 5.29356, Mid: 2.25184, Context: read2ContextDRR394916[4]},
-			{Weight: 0.0127519, Low: 9.74118, Mid: 1.91206, Context: read2ContextDRR394916[5]},
+		Bins:  []byte{2, 11, 25, 37},
+		Knots: []int{1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150},
+		Frac: [][]float64{
+			{0.030115, 0.028075, 0.028275, 0.0273373, 0.0274535, 0.0278411, 0.0305868, 0.0308651, 0.0346898, 0.0404258, 0.0452275, 0.0486137, 0.0545955, 0.0608935, 0.064155, 0.0725548, 0.0735967, 0.0815763, 0.0899589, 0.104609}, // Q11
+			{0.050005, 0.050305, 0.046575, 0.0450018, 0.0460011, 0.0449737, 0.0490382, 0.0475179, 0.0506278, 0.0554888, 0.0601929, 0.062607, 0.067876, 0.0729366, 0.0751489, 0.0819349, 0.0831515, 0.0888337, 0.0941484, 0.104756},  // Q25
 		},
-		StickLow: 0.0540116, StickMid: 0.0105643,
+		Final: []float64{1.21058, 1.15676},
+		Classes: []ReadClass{
+			{Weight: 0.298641, Mult: []float64{0.110062, 0.365276}, Context: read2ContextDRR394916[0]},
+			{Weight: 0.361031, Mult: []float64{0.397988, 0.822723}, Context: read2ContextDRR394916[1]},
+			{Weight: 0.187803, Mult: []float64{1.09782, 1.44869}, Context: read2ContextDRR394916[2]},
+			{Weight: 0.0908709, Mult: []float64{2.57714, 2.06134}, Context: read2ContextDRR394916[3]},
+			{Weight: 0.0489021, Mult: []float64{5.29356, 2.25184}, Context: read2ContextDRR394916[4]},
+			{Weight: 0.0127519, Mult: []float64{9.74118, 1.91206}, Context: read2ContextDRR394916[5]},
+		},
+		Stick:  []float64{0.0540116, 0.0105643},
 		NoCall: 0.0,
 	},
 	Pairs: PairParams{Joint: [][]float64{
@@ -63,9 +69,12 @@ var profileDRR394916 = Profile{
 		{0.00205034, 0.00258491, 0.00254075, 0.00344005, 0.0055508, 0.00167393},
 	}},
 	Errors: ErrorParams{
-		High:     0.000765301,
-		MidEarly: 0.00126043, MidLate: -0.00407594, MidTau: -200.0,
-		LowEarly: 0.0438063, LowLate: 0.129521, LowTau: 80.0,
+		Bins: []byte{2, 11, 25, 37},
+		Top:  0.000765301,
+		Lower: []RateCurve{
+			{Early: 0.0438063, Late: 0.129521, Tau: 80.0},       // Q11
+			{Early: 0.00126043, Late: -0.00407594, Tau: -200.0}, // Q25
+		},
 		BaseFactor: [4]float64{0.852503, 1.22847, 0.988386, 0.996797},
 		Matrix: [4][4]float64{
 			{0, 0.69794, 0.0897292, 0.212331},  // A
@@ -118,8 +127,9 @@ var contextFreqDRR394916 = [256]float64{
 	0.005295, 0.00368, 0.00434, 0.005478, 0.008023, 0.0074, 0.007231, 0.0149,
 }
 
-// read1ContextDRR394916[k] are the context factors of read 1's class k: P(Q11)
-// and P(Q25) at a cycle are multiplied by Low and Mid of the cycle's context.
+// read1ContextDRR394916[k] are the context factors of read 1's class k: the
+// probabilities of the lower bins (Q11, Q25) at a cycle are multiplied by F of
+// the cycle's context.
 var read1ContextDRR394916 = [...]*ContextFactors{
 	NewContextFactors(&contextFreqDRR394916,
 		[256]float64{
@@ -537,8 +547,9 @@ var read1ContextDRR394916 = [...]*ContextFactors{
 		}),
 }
 
-// read2ContextDRR394916[k] are the context factors of read 2's class k: P(Q11)
-// and P(Q25) at a cycle are multiplied by Low and Mid of the cycle's context.
+// read2ContextDRR394916[k] are the context factors of read 2's class k: the
+// probabilities of the lower bins (Q11, Q25) at a cycle are multiplied by F of
+// the cycle's context.
 var read2ContextDRR394916 = [...]*ContextFactors{
 	NewContextFactors(&contextFreqDRR394916,
 		[256]float64{
