@@ -22,7 +22,8 @@ package genomics
 // reference coordinates: a variant is applied to a fragment when its
 // reference span lies inside the fragment (plus the slack its deletions
 // pull in), on the forward strand before a minus-strand fragment is
-// reverse-complemented, right to left, skipping overlaps, as in region mode.
+// reverse-complemented, with the allele draws of region mode
+// (variant_draw.go).
 // Each variant's REF is checked against the reference once per call: a
 // mismatch is skipped and counted in one warning, or with StrictRef fails
 // the call before anything is written. Position-blind variants are not used.
@@ -323,9 +324,9 @@ func (p *readPipeline) applyReferenceVariants(r *rand.Rand, pv *posVariants, o o
 			}
 		}
 	}
-	out, _, skipped := injectAtPositionLog(r, fwd, nil, o.start, local, p.planted)
-	if skipped > 0 {
-		p.e.countOverlapSkips(skipped)
+	out, _, unmet := injectAtPositionLog(r, fwd, nil, o.start, local, p.planted, &p.draws)
+	if unmet > 0 {
+		p.e.countUnmetDraws(unmet)
 	}
 	if trim {
 		if len(out) < n {

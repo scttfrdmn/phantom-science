@@ -99,17 +99,18 @@ type SequencerConfig struct {
 	ReferenceRegion string `json:"reference_region,omitempty" yaml:"reference_region,omitempty"`
 
 	// StrictRef makes a positioned variant whose VCF REF does not match the
-	// reference an error (with ReferencePath), and so a VCF record whose REF
-	// or first ALT is not a sequence of A, C, G, T and N (symbolic,
+	// reference an error (with ReferencePath), and so a VCF ALT that is
+	// not, or whose REF is not, a sequence of A, C, G, T and N (symbolic,
 	// breakend or * alleles, #40); by default such variants are skipped and
 	// counted in one warning.
 	StrictRef bool `json:"strict_ref,omitempty" yaml:"strict_ref,omitempty"`
 
 	// VariantsPath is a VCF (plain, or gzip/bgzip compressed as .gz) of
-	// variants planted in the reads, each allele drawn with the variant's
-	// INFO AF (default 0.5) (#32). With ReferencePath, variants with
-	// CHROM/POS are applied in reference coordinates and their REF is
-	// checked (StrictRef); without one, they place reads in
+	// variants planted in the reads, each ALT drawn with its INFO AF
+	// (default 0.5) (#32); the ALTs at one position are one draw, and a
+	// variant inside a longer REF keeps its AF (#41). With ReferencePath,
+	// variants with CHROM/POS are applied in reference coordinates and
+	// their REF is checked (StrictRef); without one, they place reads in
 	// VariantsRegion. File output records the planted alleles in a
 	// <name>.variants.tsv per batch, and the manifest records the VCF by
 	// name, size and SHA-256 (not this path).

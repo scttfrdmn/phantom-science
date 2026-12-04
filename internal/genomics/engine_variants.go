@@ -16,11 +16,14 @@ package genomics
 //     variants plus one read length on each side (all on one chromosome);
 //   - without positions, variants are applied position-blind.
 //
-// Every allele is a Bernoulli draw, r.Float64() < AF, on the stream the read
-// (single-end) or fragment (paired-end: the batch's pair stream, so both
-// mates and both mate files carry the same allele) is drawn from, so output
-// stays a pure function of the seed, configuration and VCF, the same for any
-// number of workers.
+// Positioned variants are drawn per site, the variants at one position: one
+// categorical draw gives each its ALT at its AF, and a variant inside a
+// longer REF keeps its AF too (variant_draw.go, #41). Position-blind
+// variants are Bernoulli draws, r.Float64() < AF. Every draw is on the
+// stream the read (single-end) or fragment (paired-end: the batch's pair
+// stream, so both mates and both mate files carry the same allele) is
+// drawn from, so output stays a pure function of the seed, configuration
+// and VCF, the same for any number of workers.
 //
 // File output records the planted alleles in a variants table per output
 // unit, <name>.variants.tsv next to the R1 (or single-end) file, listed in
@@ -44,20 +47,23 @@ import (
 )
 
 // LoadVariantsVCF reads the variants of a VCF file (plain, or gzip/bgzip
-// compressed when the name ends in .gz): CHROM, POS, ID, REF, the first ALT
-// of each record, and the allele frequency AF= from INFO (default 0.5, the
-// heterozygous frequency, when absent or outside [0, 1]). Records with REF or
-// ALT "." are skipped, and so are records whose REF or first ALT is not a
-// sequence of A, C, G, T and N (symbolic alleles such as <DEL>, breakends,
-// the * allele; #40), which cannot be written into a read; an unparseable
+// compressed when the name ends in .gz). Each record gives one variant per
+// ALT: CHROM, POS, ID, REF, the ALT, and its allele frequency, the matching
+// AF= value from INFO (default 0.5, the heterozygous frequency, when absent
+// or outside [0, 1]). A multi-allelic record therefore reads as its split
+// records do, and its ALTs are drawn as one site (#41). Records with REF or
+// ALT "." are skipped. So are ALTs that, like their REF, are not a sequence
+// of A, C, G, T and N (symbolic alleles such as <DEL>, breakends, the *
+// allele; #40), because they cannot be written into a read. An unparseable
 // POS makes the variant position-blind.
 func LoadVariantsVCF(path string) ([]VariantRecord, error) {
 	records, _, err := loadVariantsVCF(path)
 	return records, err
 }
 
-// skippedAlleles counts the VCF records LoadVariantsVCF skips because an
-// allele is not a sequence (#40); first describes the first of them.
+// skippedAlleles counts the VCF ALT alleles LoadVariantsVCF skips because
+// the ALT or its REF is not a sequence (#40); first describes the first of
+// them.
 type skippedAlleles struct {
 	n     int
 	first string
@@ -76,7 +82,7 @@ func isBases(allele string) bool {
 	return allele != ""
 }
 
-// loadVariantsVCF is LoadVariantsVCF, also counting the records skipped
+// loadVariantsVCF is LoadVariantsVCF, also counting the ALT alleles skipped
 // because an allele is not a sequence.
 func loadVariantsVCF(path string) ([]VariantRecord, skippedAlleles, error) {
 	var skipped skippedAlleles
@@ -110,46 +116,49 @@ func loadVariantsVCF(path string) ([]VariantRecord, skippedAlleles, error) {
 		if err != nil {
 			pos = 0 // unparseable position: position-blind
 		}
-		ref, alt := fields[3], fields[4]
-		if ref == "." || alt == "." || ref == "" || alt == "" {
+		ref, alts := fields[3], fields[4]
+		if ref == "." || alts == "." || ref == "" || alts == "" {
 			continue
 		}
-		if i := strings.IndexByte(alt, ','); i >= 0 {
-			alt = alt[:i] // the first ALT of a multi-allelic site
-		}
-		if !isBases(ref) || !isBases(alt) {
-			if skipped.n == 0 {
-				skipped.first = fmt.Sprintf("%s:%s %s>%s", fields[0], fields[1], ref, alt)
-			}
-			skipped.n++
-			continue
-		}
-		freq := 0.5
+		info := ""
 		if len(fields) >= 8 {
-			freq = ParseAF(fields[7], freq)
+			info = fields[7]
 		}
 		id := fields[2]
 		if id == "." {
 			id = ""
 		}
-		records = append(records, VariantRecord{ID: id, Ref: ref, Alt: alt, Freq: freq, Chromosome: fields[0], Position: pos})
+		for i, alt := range strings.Split(alts, ",") {
+			if !isBases(ref) || !isBases(alt) {
+				if skipped.n == 0 {
+					skipped.first = fmt.Sprintf("%s:%s %s>%s", fields[0], fields[1], ref, alt)
+				}
+				skipped.n++
+				continue
+			}
+			records = append(records, VariantRecord{ID: id, Ref: ref, Alt: alt, Freq: parseAFAt(info, i, 0.5), Chromosome: fields[0], Position: pos})
+		}
 	}
 	return records, skipped, sc.Err()
 }
 
 // ParseAF returns the first AF=<value> of a VCF INFO column, or def when it
 // is absent, unparseable or outside [0, 1].
-func ParseAF(info string, def float64) float64 {
+func ParseAF(info string, def float64) float64 { return parseAFAt(info, 0, def) }
+
+// parseAFAt returns the i-th (0-based) comma-separated value of an AF= field
+// of a VCF INFO column, the frequency of the record's i-th ALT, or def when
+// no AF= field has a valid one (in [0, 1]).
+func parseAFAt(info string, i int, def float64) float64 {
 	for _, field := range strings.Split(info, ";") {
 		val, ok := strings.CutPrefix(field, "AF=")
 		if !ok {
 			continue
 		}
-		if i := strings.IndexByte(val, ','); i >= 0 {
-			val = val[:i]
-		}
-		if f, err := strconv.ParseFloat(val, 64); err == nil && f >= 0 && f <= 1 {
-			return f
+		if vals := strings.Split(val, ","); i < len(vals) {
+			if f, err := strconv.ParseFloat(vals[i], 64); err == nil && f >= 0 && f <= 1 {
+				return f
+			}
 		}
 	}
 	return def
@@ -239,10 +248,10 @@ func (e *Engine) loadVariants() {
 		}
 		if skipped.n > 0 {
 			if c.StrictRef {
-				e.varErr = fmt.Errorf("%s: %d records have a REF or ALT that is not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s): remove them (bcftools view -v snps,indels) or unset strict_ref", c.VariantsPath, skipped.n, skipped.first)
+				e.varErr = fmt.Errorf("%s: %d ALT alleles are, or have a REF that is, not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s): remove them (bcftools view -v snps,indels) or unset strict_ref", c.VariantsPath, skipped.n, skipped.first)
 				return
 			}
-			fmt.Fprintf(e.logw, "   [warn] %d variants skipped: their REF or ALT is not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s); set strict_ref / --strict-ref to make this an error\n",
+			fmt.Fprintf(e.logw, "   [warn] %d ALT alleles skipped: the ALT or its REF is not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s); set strict_ref / --strict-ref to make this an error\n",
 				skipped.n, skipped.first)
 		}
 		n, sum, err := manifest.HashFile(c.VariantsPath)
@@ -310,13 +319,14 @@ func (e *Engine) configuredOpts() GenerateOpts {
 	return GenerateOpts{Variants: e.variants, RefRegion: e.varRegion}
 }
 
-// countOverlapSkips adds n skipped overlapping variant applications to the
-// run's count (a flow cell's engine counts in its parent's).
-func (e *Engine) countOverlapSkips(n int) {
+// countUnmetDraws adds n positioned-variant site draws that could not give
+// every variant its AF to the run's count (a flow cell's engine counts in
+// its parent's).
+func (e *Engine) countUnmetDraws(n int) {
 	for e.parent != nil {
 		e = e.parent
 	}
-	e.overlapSkips.Add(int64(n))
+	e.unmetDraws.Add(int64(n))
 }
 
 // plantedAllele is one variant allele written into a read or fragment: the
@@ -350,6 +360,15 @@ func (l *plantLog) splice(v *VariantRecord, alt bool, off, refLen, alleleLen int
 		kept = append(kept, a)
 	}
 	l.alleles = append(kept, plantedAllele{v: v, alt: alt, off: off, len: alleleLen})
+}
+
+// add records an allele of v at off over n bases without dropping the
+// alleles it overlaps: REF alleles, written before any ALT, overlap only
+// other REF alleles (records inside a longer REF).
+func (l *plantLog) add(v *VariantRecord, alt bool, off, n int) {
+	if l != nil {
+		l.alleles = append(l.alleles, plantedAllele{v: v, alt: alt, off: off, len: n})
+	}
 }
 
 // trim drops the alleles that start beyond the first n bases (an allele

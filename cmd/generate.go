@@ -45,11 +45,14 @@ combined with an HMM model.
 
 --variants (variants_path) plants known variants at their allele frequencies (AF= from
 INFO; default 0.5), in file and --stdout output alike: each read (paired-end: each
-fragment, so both mates) draws ALT with probability AF. With --reference, variants with a
+fragment, so both mates) carries a variant's ALT with probability AF. Every ALT of a
+multi-allelic record is used with its own AF; the ALTs at one position are one draw, and a
+variant inside a longer REF keeps its AF too, never on the same fragment as the longer
+one. With --reference, variants with a
 CHROM/POS are applied in reference coordinates to every fragment that covers them; a
 variant whose REF does not match the reference is skipped and counted in one warning
-(--strict-ref makes it an error, before anything is written). Records whose REF or first
-ALT is not a sequence of A, C, G, T and N (symbolic alleles such as <DEL>, breakends, *)
+(--strict-ref makes it an error, before anything is written). ALTs that are not, or whose
+REF is not, a sequence of A, C, G, T and N (symbolic alleles such as <DEL>, breakends, *)
 are skipped the same way. Without --reference,
 variants with a CHROM/POS are written at their exact coordinates: reads are placed in
 --region chr:start-end (1-based, inclusive; variants_region), or, without --region, in the

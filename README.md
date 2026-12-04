@@ -233,7 +233,11 @@ works; prefer the subcommands.
 - **Variants:** `--variants calls.vcf[.gz]` (or `variants_path`) injects
   VCF variants with their allele frequency, in file output or with
   `--stdout` (file output since 0.14.0). Each read, or each pair's fragment,
-  draws REF or ALT once, so both mates carry the same allele. With
+  carries a variant's ALT with probability AF, drawn once, so both mates
+  carry the same allele. Every ALT of a multi-allelic record is used with its
+  own AF, and the ALTs at one position are one draw. A variant inside a
+  longer REF (a SNV in a deletion) keeps its AF too and is never on the same
+  fragment as the longer one (#41). With
   `--reference`, variants are placed at their reference coordinates and a REF
   that does not match is skipped with a warning (an error with
   `--strict-ref`, before anything is written). Without a reference,
@@ -273,7 +277,8 @@ works; prefer the subcommands.
     CPU (1,000,000: +45 %; 5,000,000: 3.7×; #44).
 
   **With `--variants`** the result is a population mixture, not an individual:
-  each record is planted at its AF, independently per fragment.
+  each record is planted at its AF, drawn per fragment independently of the
+  records it does not overlap.
   - **Prepare the panel:** `bcftools view -G -v snps,indels panel.vcf.gz |
     bcftools annotate -x '^INFO/AF' -Oz -o af.vcf.gz`. Without
     `-v snps,indels`, records with symbolic SV, breakend or `*` alleles are

@@ -67,10 +67,10 @@ type Engine struct {
 	rawMu   sync.Mutex
 	rawRand *rand.Rand
 
-	// overlapSkips counts positioned variants skipped because they overlap
-	// a variant already applied to the same read (in the run's engine; see
-	// countOverlapSkips).
-	overlapSkips atomic.Int64
+	// unmetDraws counts positioned-variant site draws that could not give
+	// every variant its AF, because overlapping variants' AFs sum to more
+	// than 1 (in the run's engine; see countUnmetDraws, variant_draw.go).
+	unmetDraws atomic.Int64
 
 	// variants are the variants of variants_path, shared read-only by every
 	// stream, and variantsInput the VCF as the manifest records it;
@@ -232,11 +232,11 @@ func (e *Engine) Generate() error {
 	}
 
 	before := len(e.GeneratedFiles())
-	skips := e.SkippedVariantOverlaps()
+	unmet := e.UnmetVariantDraws()
 	if err := e.generateRun(); err != nil {
 		return err
 	}
-	e.reportOverlapSkips(skips)
+	e.reportUnmetDraws(unmet)
 	fmt.Printf("   ✅ Generated %d FASTQ files in %s\n", len(e.GeneratedFiles())-before, c.OutputDir)
 	return nil
 }
@@ -375,17 +375,18 @@ func (e *Engine) GeneratedFiles() []string {
 	return append([]string(nil), e.files...)
 }
 
-// SkippedVariantOverlaps returns how many positioned variant applications
-// were skipped because the variant overlapped another variant already
-// applied to the same read.
-func (e *Engine) SkippedVariantOverlaps() int64 {
-	return e.overlapSkips.Load()
+// UnmetVariantDraws returns how many positioned-variant site draws could
+// not give every variant its AF because the AFs of overlapping variants
+// (variants at one position, or inside another's REF) sum to more than 1
+// (see variant_draw.go).
+func (e *Engine) UnmetVariantDraws() int64 {
+	return e.unmetDraws.Load()
 }
 
-// reportOverlapSkips warns about the overlap skips counted since before.
-func (e *Engine) reportOverlapSkips(before int64) {
-	if n := e.SkippedVariantOverlaps() - before; n > 0 {
-		fmt.Fprintf(e.logw, "   [warn] %d variant applications skipped: the variant overlapped another variant in the same read\n", n)
+// reportUnmetDraws warns about the unmet draws counted since before.
+func (e *Engine) reportUnmetDraws(before int64) {
+	if n := e.UnmetVariantDraws() - before; n > 0 {
+		fmt.Fprintf(e.logw, "   [warn] %d variant draws could not give each variant its AF: the AFs of overlapping variants sum to more than 1\n", n)
 	}
 }
 
@@ -556,12 +557,12 @@ func (e *Engine) GenerateToWriter(w io.Writer, opts GenerateOpts) error {
 		closeObserver(obs) // #nosec G104 -- the variant error is returned
 		return err
 	}
-	before := e.SkippedVariantOverlaps()
+	before := e.UnmetVariantDraws()
 	if err := e.writeStreams(w, opts, obs, refVars); err != nil {
 		closeObserver(obs) // #nosec G104 -- the generation error is returned
 		return err
 	}
-	e.reportOverlapSkips(before)
+	e.reportUnmetDraws(before)
 	if !configured {
 		refVars.report(e) // configured variants are reported when loaded
 	}

@@ -526,11 +526,10 @@ func TestVariants_FileStrictRef(t *testing.T) {
 	}
 }
 
-// VCF records whose REF or first ALT is not a sequence (a symbolic allele,
-// a breakend, the * allele) are skipped with one warning, or fail under
-// strict_ref, and never reach a read (#40): every read base is A, C, G, T
+// VCF ALTs that are not sequences (a symbolic allele, a breakend, the *
+// allele) are skipped with one warning, or fail under strict_ref, and never reach a read (#40): every read base is A, C, G, T
 // or N. Before #40 the AF 1 <DEL> here was written into reads as the text
-// "<DEL>". A multi-allelic record whose first ALT is a sequence is kept.
+// "<DEL>". The sequence ALT of a multi-allelic record is kept.
 func TestVariants_NonSequenceAllelesSkipped(t *testing.T) {
 	ref := writeTestReference(t)
 	c := refConfig(t, ref)
@@ -552,7 +551,7 @@ func TestVariants_NonSequenceAllelesSkipped(t *testing.T) {
 
 	c.StrictRef = true
 	err := NewEngineLog(c, nil).Generate()
-	if err == nil || !strings.Contains(err.Error(), "3 records") || !strings.Contains(err.Error(), "chr2:2500") {
+	if err == nil || !strings.Contains(err.Error(), "4 ALT alleles") || !strings.Contains(err.Error(), "chr2:2500") {
 		t.Fatalf("strict_ref: err = %v", err)
 	}
 	if _, err := os.Stat(c.OutputDir); !os.IsNotExist(err) {
@@ -566,7 +565,7 @@ func TestVariants_NonSequenceAllelesSkipped(t *testing.T) {
 	if err := e.Generate(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "3 variants skipped: their REF or ALT is not a sequence") {
+	if !strings.Contains(log.String(), "4 ALT alleles skipped: the ALT or its REF is not a sequence") {
 		t.Errorf("no skip warning in %q", log.String())
 	}
 	tree := map[string][]byte{}
@@ -597,12 +596,13 @@ func TestVariants_NonSequenceAllelesSkipped(t *testing.T) {
 		}
 	}
 	if planted["snv"] != snv(2300) || planted["multi"] != snv(3100) {
-		t.Errorf("planted %v: want snv and multi (its first ALT) at AF 1", planted)
+		t.Errorf("planted %v: want snv and multi (its sequence ALT) at AF 1", planted)
 	}
 }
 
-// LoadVariantsVCF keeps records whose REF and first ALT are sequences of
-// A, C, G, T and N, in either case, and skips the rest (#40).
+// LoadVariantsVCF keeps the ALTs that, like their REF, are sequences of A,
+// C, G, T and N, in either case, and skips and counts the rest (#40). Each
+// ALT of a multi-allelic record is a variant with its own AF (#41).
 func TestLoadVariantsVCF_NonSequenceAlleles(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
@@ -611,7 +611,7 @@ func TestLoadVariantsVCF_NonSequenceAlleles(t *testing.T) {
 		{"del", "G", "<DEL>"}, {"cnv", "G", "<CN0>"}, {"bnd1", "G", "G]chr1:500]"}, {"bnd2", "T", "[chr1:900[T"},
 		{"star", "C", "*"}, {"star_first", "C", "*,T"}, {"single_bnd", "G", "G."}, {"iupac", "R", "A"},
 	} {
-		fmt.Fprintf(&b, "chr1\t100\t%s\t%s\t%s\t.\tPASS\tAF=0.5\n", r[0], r[1], r[2])
+		fmt.Fprintf(&b, "chr1\t100\t%s\t%s\t%s\t.\tPASS\tAF=0.3,0.2\n", r[0], r[1], r[2])
 	}
 	path := filepath.Join(t.TempDir(), "calls.vcf")
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
@@ -623,13 +623,13 @@ func TestLoadVariantsVCF_NonSequenceAlleles(t *testing.T) {
 	}
 	var kept []string
 	for _, v := range vs {
-		kept = append(kept, v.ID+":"+v.Alt)
+		kept = append(kept, fmt.Sprintf("%s:%s:%g", v.ID, v.Alt, v.Freq))
 	}
-	if want := "snv:G lower:acgtn indel:A multi:T"; strings.Join(kept, " ") != want {
+	if want := "snv:G:0.3 lower:acgtn:0.3 indel:A:0.3 multi:T:0.3 star_first:T:0.2"; strings.Join(kept, " ") != want {
 		t.Errorf("kept %v, want %s", kept, want)
 	}
-	if skipped.n != 8 || skipped.first != "chr1:100 G><DEL>" {
-		t.Errorf("skipped %+v, want 8, first chr1:100 G><DEL>", skipped)
+	if skipped.n != 9 || skipped.first != "chr1:100 C><DEL>" {
+		t.Errorf("skipped %+v, want 9, first chr1:100 C><DEL>", skipped)
 	}
 }
 
@@ -715,6 +715,7 @@ func TestLoadVariantsVCF_IDsAndGzip(t *testing.T) {
 		}
 		want := []VariantRecord{
 			{ID: "rs1", Chromosome: "chr1", Position: 100, Ref: "A", Alt: "G", Freq: 0.25},
+			{ID: "rs1", Chromosome: "chr1", Position: 100, Ref: "A", Alt: "T", Freq: 0.1},
 			{Chromosome: "chr1", Position: 0, Ref: "C", Alt: "T", Freq: 0.5},
 		}
 		if fmt.Sprint(vs) != fmt.Sprint(want) {

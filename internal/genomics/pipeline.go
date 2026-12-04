@@ -198,6 +198,8 @@ type readPipeline struct {
 	// (file output with variants; see engine_variants.go).
 	planted  *plantLog
 	variants *bufio.Writer
+	// draws is the scratch space of positioned-variant allele draws.
+	draws siteDraws
 
 	pending []seqread.Record // the mates of the read being written
 }
@@ -590,10 +592,10 @@ func (p *readPipeline) bases(r *rand.Rand, length int, start int64, trim bool, q
 	}
 	switch {
 	case len(local) > 0:
-		var skipped int
-		seq, qual, skipped = injectAtPositionLog(r, seq, qual, start, local, p.planted)
-		if skipped > 0 {
-			e.countOverlapSkips(skipped)
+		var unmet int
+		seq, qual, unmet = injectAtPositionLog(r, seq, qual, start, local, p.planted, &p.draws)
+		if unmet > 0 {
+			e.countUnmetDraws(unmet)
 		}
 	case len(p.blind) > 0:
 		seq, qual = injectVariantsLog(r, seq, qual, p.blind, p.planted)
@@ -722,46 +724,35 @@ func injectVariantsLog(r *rand.Rand, seq, qual []byte, variants []VariantRecord,
 	return seq, qual
 }
 
-// injectAtPosition writes each positioned variant's allele (ALT with
-// probability Freq, else REF) at its offset in a read whose first base is the
-// 0-based reference position readStart. variants must be sorted by
-// descending position: applying right to left keeps the offsets of variants
-// further left valid after an indel. Variants that do not fit entirely in
-// the read are ignored; a variant whose reference span overlaps one already
-// applied is skipped and counted. qual (may be nil) stays aligned with seq.
+// injectAtPosition writes the allele drawn for each positioned variant (see
+// variant_draw.go) at its offset in a read whose first base is the 0-based
+// reference position readStart. variants must be sorted by descending
+// position. Variants that do not fit entirely in the read are ignored. REF
+// alleles are written first, then ALT alleles right to left, which keeps
+// the offsets of variants further left valid after an indel. qual (may be
+// nil) stays aligned with seq. The count returned is the number of site
+// draws that could not give every variant its AF, because the AFs of
+// overlapping variants sum to more than 1.
 func injectAtPosition(r *rand.Rand, seq, qual []byte, readStart int64, variants []VariantRecord) ([]byte, []byte, int) {
-	return injectAtPositionLog(r, seq, qual, readStart, variants, nil)
+	return injectAtPositionLog(r, seq, qual, readStart, variants, nil, nil)
 }
 
 // injectAtPositionLog is injectAtPosition recording the drawn alleles (REF or
-// ALT) in log (nil for none).
-func injectAtPositionLog(r *rand.Rand, seq, qual []byte, readStart int64, variants []VariantRecord, log *plantLog) ([]byte, []byte, int) {
-	window := int64(len(seq))
-	limit := window // reference offset where the applied variant furthest left starts
-	skipped := 0
-	for i := range variants {
-		v := &variants[i]
-		if v.Position <= 0 || len(v.Ref) == 0 || len(v.Alt) == 0 {
-			continue
-		}
-		off := (v.Position - 1) - readStart
-		end := off + int64(len(v.Ref))
-		if off < 0 || end > window {
-			continue
-		}
-		if end > limit {
-			skipped++
-			continue
-		}
-		allele, alt := v.Ref, false
-		if r.Float64() < v.Freq {
-			allele, alt = v.Alt, true
-		}
-		seq, qual = seqread.Splice(seq, qual, int(off), len(v.Ref), []byte(allele))
-		log.splice(v, alt, int(off), len(v.Ref), len(allele))
-		limit = off
+// ALT) in log (nil for none), with d as scratch space (nil: allocated).
+func injectAtPositionLog(r *rand.Rand, seq, qual []byte, readStart int64, variants []VariantRecord, log *plantLog, d *siteDraws) ([]byte, []byte, int) {
+	if d == nil {
+		d = &siteDraws{}
 	}
-	return seq, qual, skipped
+	unmet := d.draw(r, readStart, int64(len(seq)), variants)
+	for _, a := range d.refs {
+		seq, qual = seqread.Splice(seq, qual, int(a.off), len(a.v.Ref), []byte(a.v.Ref))
+		log.add(a.v, false, int(a.off), len(a.v.Ref))
+	}
+	for _, a := range d.alts {
+		seq, qual = seqread.Splice(seq, qual, int(a.off), len(a.v.Ref), []byte(a.v.Alt))
+		log.splice(a.v, true, int(a.off), len(a.v.Ref), len(a.v.Alt))
+	}
+	return seq, qual, unmet
 }
 
 // generateFrom returns n bases and their Phred qualities from model, or
