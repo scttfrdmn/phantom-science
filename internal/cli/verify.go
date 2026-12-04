@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/scttfrdmn/phantom-science/internal/fingerprinting"
+	"github.com/scttfrdmn/phantom-science/internal/genomics/manifest"
 	"github.com/scttfrdmn/phantom-science/internal/genomics/readlen"
 	"github.com/scttfrdmn/phantom-science/internal/validation"
 	"github.com/scttfrdmn/phantom-science/pkg/types"
@@ -75,6 +76,12 @@ type VerifyOptions struct {
 	Genomes            []string
 	GTFs               []string
 	ExpressionProfiles []string
+	// Tool is the binary running verify (its Version and Build; see
+	// manifest.Tool). A run is regenerated with this binary's models, so a
+	// manifest written by another release or build is reported (#45):
+	// when that release changed the run's output, its files are not
+	// attributed. Empty fields are not compared.
+	Tool manifest.Tool
 }
 
 // VerifyFiles checks each FASTQ file in paths and reports one line per file

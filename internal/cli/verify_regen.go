@@ -95,6 +95,13 @@ type candidate struct {
 	// candidate's configuration names its files.
 	fromManifest bool
 	inputs       runInputs
+	// manifestPath and tool are the manifest a candidate's configuration
+	// comes from and the binary that wrote it; mismatch says how that
+	// binary differs from this one (toolMismatch), "" when it does not or
+	// cannot be told.
+	manifestPath string
+	tool         manifest.Tool
+	mismatch     string
 	// The records of scenario, signal and transcriptome runs, and the
 	// input files verify resolved for them (verify_kinds.go).
 	scenario *manifest.Scenario
@@ -135,6 +142,14 @@ func verifyByRegeneration(w io.Writer, paths []string, opts VerifyOptions) error
 	}
 	if err := resolveCandidateInputs(w, cands, opts); err != nil {
 		return err
+	}
+	warned := map[string]bool{}
+	for _, c := range cands {
+		if c.mismatch = toolMismatch(c.tool, opts.Tool); c.mismatch != "" && !warned[c.manifestPath] {
+			warned[c.manifestPath] = true
+			fmt.Fprintf(w, "⚠️  %s was written by %s. Its run is regenerated with this binary, so its files match only if no release between the two changed the reads of its configuration; if they do not match, verify with that release: %s\n",
+				c.manifestPath, c.mismatch, installHint(c.tool))
+		}
 	}
 	var key []byte
 	for _, c := range cands {
@@ -411,6 +426,15 @@ func reportFile(w io.Writer, s suspect, results []candidateResult, decoys map[ru
 	} else {
 		fmt.Fprintf(w, "❌ %s: matches none of %d candidates (best %s: %s%s)\n", path, len(all), b.r.c.label, describe(b.f), decoyNote)
 	}
+	if !b.ok {
+		seen := map[string]bool{}
+		for _, sc := range all {
+			if m := sc.r.c.mismatch; m != "" && !seen[sc.r.c.manifestPath] {
+				seen[sc.r.c.manifestPath] = true
+				fmt.Fprintf(w, "    %s was written by %s: verify with that release (%s)\n", sc.r.c.manifestPath, m, installHint(sc.r.c.tool))
+			}
+		}
+	}
 	for j, sc := range all {
 		if j == best || len(all) == 1 {
 			continue
@@ -506,6 +530,43 @@ func loadCandidates(opts VerifyOptions) ([]*candidate, error) {
 	return cands, nil
 }
 
+// toolMismatch describes the binary rec (from a candidate's manifest) when
+// it differs from this one, and returns "" when they agree or cannot be
+// compared. Versions ("dev" and "" unknown) are compared first. Then
+// builds (manifest.BuildVersion): a manifest of 0.16.0 or earlier records
+// no build, and stands for the release's own (the tag v plus its
+// version), so a build of a later commit, which still carries that
+// version, is told apart from it.
+func toolMismatch(rec, this manifest.Tool) string {
+	known := func(v string) bool { return v != "" && v != "dev" }
+	rv, tv := strings.TrimPrefix(rec.Version, "v"), strings.TrimPrefix(this.Version, "v")
+	if known(rv) && known(tv) && rv != tv {
+		return fmt.Sprintf("phantom-science %s, and this is %s", rv, tv)
+	}
+	if this.Build == "" {
+		return ""
+	}
+	switch {
+	case rec.Build != "" && rec.Build != this.Build:
+		return fmt.Sprintf("phantom-science build %s, and this is build %s", rec.Build, this.Build)
+	case rec.Build == "" && known(rv) && this.Build != "v"+rv:
+		return fmt.Sprintf("phantom-science %s, and this is build %s", rv, this.Build)
+	}
+	return ""
+}
+
+// installHint says how to install the binary rec describes.
+func installHint(rec manifest.Tool) string {
+	ref := rec.Build
+	if ref == "" {
+		ref = "v" + strings.TrimPrefix(rec.Version, "v")
+	}
+	if base, dirty := strings.CutSuffix(ref, "+dirty"); dirty {
+		return fmt.Sprintf("it was built as %s with uncommitted changes, which no install reproduces", base)
+	}
+	return "CGO_ENABLED=0 go install github.com/scttfrdmn/phantom-science@" + ref
+}
+
 // candidateLabel names a keyed-seed candidate in reports.
 func candidateLabel(customer, dataset string, salt uint64) string {
 	return fmt.Sprintf("customer=%s dataset=%s salt=%d", customer, dataset, salt)
@@ -517,7 +578,7 @@ func manifestCandidate(path string) (*candidate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading manifest: %w", err)
 	}
-	c := &candidate{config: m.Config, fromManifest: true, inputs: runInputs{
+	c := &candidate{config: m.Config, fromManifest: true, manifestPath: path, tool: m.Tool, inputs: runInputs{
 		variants: m.Variants, reference: m.Reference, model: m.HMMModel, readLengths: m.ReadLengths,
 	}}
 	switch fp := m.Fingerprint; {

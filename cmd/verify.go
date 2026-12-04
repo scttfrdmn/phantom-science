@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/scttfrdmn/phantom-science/internal/cli"
+	"github.com/scttfrdmn/phantom-science/internal/genomics/manifest"
 	"github.com/spf13/cobra"
 )
 
@@ -59,6 +60,13 @@ quality-score fingerprint written by phantom-science 0.9.0 and earlier, which
 needs a build with the stegano library (see "make stegano"); --customer and
 --dataset then require specific values.
 
+A run is regenerated with this binary's models: when a release changed the
+reads of a configuration, files of an earlier run match only when verified
+with the release that generated them. A manifest records that release
+(tool.version) and, since 0.17.0, its build (tool.build); when either
+differs from this binary's, verify warns, and a file that matches nothing
+names the release to install (#45).
+
 The command exits non-zero if any file matches no candidate, has no legacy
 fingerprint, or cannot be read.`,
 	Example: `  phantom-science verify --key-file fingerprint.key --manifest out/phantom-manifest.json suspect.fastq.gz
@@ -93,6 +101,7 @@ fingerprint, or cannot be read.`,
 		opts.Genomes, _ = f.GetStringArray("genome")
 		opts.GTFs, _ = f.GetStringArray("gtf")
 		opts.ExpressionProfiles, _ = f.GetStringArray("expression-profile")
+		opts.Tool = manifest.Tool{Name: "phantom-science", Version: Version, Build: manifest.BuildVersion()}
 		cmd.SilenceUsage = true
 		return cli.VerifyFiles(os.Stdout, args, opts)
 	},

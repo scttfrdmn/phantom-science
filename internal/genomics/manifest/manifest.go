@@ -6,7 +6,7 @@
 // A manifest is a pure function of the run's seed and configuration: it
 // holds no wall-clock time, host name or absolute output path, and leaves
 // out settings that do not change the output (output_dir, workers), so two
-// runs with the same seed produce byte-identical manifests. It never holds
+// runs of one binary with the same seed produce byte-identical manifests. It never holds
 // key material (the fingerprint key file path is removed) or a local path:
 // the input files a run reads (reference FASTA, VCF, HMM model, read-length
 // histogram) are recorded by base name, size and SHA-256 (Input), and their
@@ -36,6 +36,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/scttfrdmn/phantom-science/pkg/types"
@@ -192,6 +193,25 @@ type Input struct {
 type Tool struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Build is the Go module version the binary was built as (BuildVersion):
+	// the release tag (v0.17.0) for a build of a release, otherwise a
+	// pseudo-version naming the commit (with +dirty for uncommitted
+	// changes). A build between releases carries the last release's
+	// Version, so only Build tells it from that release. Empty when the
+	// binary records none (go run, tests) and in manifests of
+	// phantom-science 0.16.0 and earlier.
+	Build string `json:"build,omitempty"`
+}
+
+// BuildVersion returns the main module's version in the running binary's
+// build information, as go build and go install record it, or "" when it
+// has none.
+func BuildVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok || bi.Main.Version == "(devel)" {
+		return ""
+	}
+	return bi.Main.Version
 }
 
 // FlowCell describes one independent run (flow cell) of the manifest.
@@ -247,7 +267,7 @@ func New(toolVersion string, seed uint64, runStart time.Time, config types.Seque
 	return &Manifest{
 		Format:    Format,
 		Version:   Version,
-		Tool:      Tool{Name: "phantom-science", Version: toolVersion},
+		Tool:      Tool{Name: "phantom-science", Version: toolVersion, Build: BuildVersion()},
 		Seed:      seed,
 		RunStart:  runStart.UTC(),
 		Config:    SanitizeConfig(config),

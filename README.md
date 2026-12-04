@@ -484,6 +484,21 @@ stegano library or CGO.
    `--genome`, `--gtf` and `--expression-profile` for transcriptome. Each file
    is chosen by sha256.
 
+   **Verify a run with the release that generated it.** verify regenerates a
+   run with its own models. A release that changes the reads a configuration
+   produces changes them for earlier runs too, and their files then no longer
+   match. That happened in 0.15.0 (default profile, indel errors) and again
+   in 0.17.0 (GC bias of named profiles, `--variants` draws). The manifest
+   records the release (`tool.version`) and, since 0.17.0, the build
+   (`tool.build`: the release tag, or a pseudo-version of the commit for a
+   build between releases). When either differs from the verifying binary,
+   verify warns before regenerating, and a file that matches nothing names
+   the release to use, for example `CGO_ENABLED=0 go install
+   github.com/scttfrdmn/phantom-science@v0.16.0`. A match is valid whichever
+   release finds it, so verify warns rather than refuses. Keep the release
+   (or tag) each customer's data was generated with; a `--config` candidate
+   records none, so it is regenerated unchecked.
+
 How verification decides:
 
 - **Matching:** suspect reads are matched to the regenerated run by sequence:
