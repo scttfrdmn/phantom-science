@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `illumina_calibrate.sh`, `illumina_heldout.sh` and `illumina_indels.sh` take the instrument (`INSTRUMENT`) and accept any binned run (3 to `MAX_BINS` values, default 8). With `SAMPLING=cram` they take the pairs from 500 windows over chr1–22 of the run's submitted CRAM (`illumina_sample_cram.sh`), for archives such as HGDP's whose FASTQ are in coordinate order (#39).
 
 ### Fixed
+- `--variants` / `variants_path` wrote VCF alleles that are not sequences into reads as text (#40): a symbolic allele such as `<DEL>` or `<CN0>`, a breakend (`G]chr1:500]`, `G.`) or the `*` allele became those characters in read bases. Records whose REF or first ALT is not a sequence of A, C, G, T and N are now skipped and counted in one warning, and `strict_ref` / `--strict-ref` makes them an error before anything is written. A multi-allelic record whose first ALT is a sequence is still planted with that ALT.
 - `fit_illumina.py` fitted no read classes for runs whose reads are mostly lower-bin calls, such as HiSeq X read 2 (#39). The top class of the initial grid got no read, and a class with no call in a rare bin got a multiplier of 0 and a log of zero. The fit now restarts with the grid topped at the largest multiplier a read has, and floors multipliers at 1e-300. NovaSeq fits are unchanged.
 - README: the whole GRCh38 primary assembly takes about 6.3 GB of resident memory, not about 3 GB (#39).
 

@@ -48,7 +48,9 @@ INFO; default 0.5), in file and --stdout output alike: each read (paired-end: ea
 fragment, so both mates) draws ALT with probability AF. With --reference, variants with a
 CHROM/POS are applied in reference coordinates to every fragment that covers them; a
 variant whose REF does not match the reference is skipped and counted in one warning
-(--strict-ref makes it an error, before anything is written). Without --reference,
+(--strict-ref makes it an error, before anything is written). Records whose REF or first
+ALT is not a sequence of A, C, G, T and N (symbolic alleles such as <DEL>, breakends, *)
+are skipped the same way. Without --reference,
 variants with a CHROM/POS are written at their exact coordinates: reads are placed in
 --region chr:start-end (1-based, inclusive; variants_region), or, without --region, in the
 span of the variants plus one read length on each side (all variants must then be on one
@@ -92,7 +94,7 @@ func init() {
 	f.String("sample-id", "", "Sample ID; appends RG:Z:<id> to each read header (use with BWA -C)")
 	f.String("region", "", "With --reference: sample reads only from chr:start-end (1-based, inclusive) or a whole contig. Without: place reads in chr:start-end for positioned variants (variants_region)")
 	f.String("reference", "", "Sample reads from this uncompressed reference FASTA (reference_path)")
-	f.Bool("strict-ref", false, "With --reference, fail when a --variants REF does not match the reference (default: skip and warn)")
+	f.Bool("strict-ref", false, "Fail when a --variants REF does not match the --reference, or a REF or ALT is not a sequence (symbolic, breakend, *) (default: skip and warn)")
 	// --config here shadows the persistent root flag so it shows in the subcommand help.
 	f.String("config", "", "Sequencer configuration file path")
 

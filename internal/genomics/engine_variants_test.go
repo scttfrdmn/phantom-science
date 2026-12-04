@@ -526,6 +526,113 @@ func TestVariants_FileStrictRef(t *testing.T) {
 	}
 }
 
+// VCF records whose REF or first ALT is not a sequence (a symbolic allele,
+// a breakend, the * allele) are skipped with one warning, or fail under
+// strict_ref, and never reach a read (#40): every read base is A, C, G, T
+// or N. Before #40 the AF 1 <DEL> here was written into reads as the text
+// "<DEL>". A multi-allelic record whose first ALT is a sequence is kept.
+func TestVariants_NonSequenceAllelesSkipped(t *testing.T) {
+	ref := writeTestReference(t)
+	c := refConfig(t, ref)
+	c.ReferenceRegion = "chr2:2001-4000"
+	s := ref.seqs["chr2"]
+	next := map[byte]byte{'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+	at := func(id string, pos int64, alt string) VariantRecord {
+		return VariantRecord{ID: id, Chromosome: "chr2", Position: pos, Ref: s[pos-1 : pos], Alt: alt, Freq: 1}
+	}
+	snv := func(pos int64) string { return string(next[s[pos-1]]) }
+	c.VariantsPath = writeVCF(t, []VariantRecord{
+		at("snv", 2300, snv(2300)),
+		at("symbolic", 2500, "<DEL>"),
+		at("breakend", 2700, s[2699:2700]+"]chr2:3500]"),
+		at("star", 2900, "*"),
+		at("multi", 3100, snv(3100)+",*"),
+	})
+	c.OutputDir = filepath.Join(t.TempDir(), "out")
+
+	c.StrictRef = true
+	err := NewEngineLog(c, nil).Generate()
+	if err == nil || !strings.Contains(err.Error(), "3 records") || !strings.Contains(err.Error(), "chr2:2500") {
+		t.Fatalf("strict_ref: err = %v", err)
+	}
+	if _, err := os.Stat(c.OutputDir); !os.IsNotExist(err) {
+		t.Errorf("strict_ref created the output directory: %v", err)
+	}
+
+	c.StrictRef = false
+	var log bytes.Buffer
+	e := NewEngineLog(c, &log)
+	t.Cleanup(e.Close)
+	if err := e.Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "3 variants skipped: their REF or ALT is not a sequence") {
+		t.Errorf("no skip warning in %q", log.String())
+	}
+	tree := map[string][]byte{}
+	for _, f := range e.GeneratedFiles() {
+		tree[filepath.Base(f)] = mustRead(t, f)
+	}
+	reads := 0
+	for name, recs := range fastqTree(t, tree) {
+		for _, r := range recs {
+			if strings.Trim(r.seq, "ACGTN") != "" {
+				t.Fatalf("%s: read %s has bases other than ACGTN: %s", name, r.header, r.seq)
+			}
+			reads++
+		}
+	}
+	if reads == 0 {
+		t.Fatal("no reads written")
+	}
+	planted := map[string]string{}
+	for _, a := range parsePlanted(t, mustRead(t, variantsPath(e.outputPath(1, 1)))) {
+		if a.isAlt {
+			planted[a.id] = a.alt
+		}
+	}
+	for _, id := range []string{"symbolic", "breakend", "star"} {
+		if alt, ok := planted[id]; ok {
+			t.Errorf("variant %s was planted (ALT %q)", id, alt)
+		}
+	}
+	if planted["snv"] != snv(2300) || planted["multi"] != snv(3100) {
+		t.Errorf("planted %v: want snv and multi (its first ALT) at AF 1", planted)
+	}
+}
+
+// LoadVariantsVCF keeps records whose REF and first ALT are sequences of
+// A, C, G, T and N, in either case, and skips the rest (#40).
+func TestLoadVariantsVCF_NonSequenceAlleles(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+	for _, r := range [][3]string{
+		{"snv", "A", "G"}, {"lower", "a", "acgtn"}, {"indel", "AT", "A"}, {"multi", "C", "T,<DEL>"},
+		{"del", "G", "<DEL>"}, {"cnv", "G", "<CN0>"}, {"bnd1", "G", "G]chr1:500]"}, {"bnd2", "T", "[chr1:900[T"},
+		{"star", "C", "*"}, {"star_first", "C", "*,T"}, {"single_bnd", "G", "G."}, {"iupac", "R", "A"},
+	} {
+		fmt.Fprintf(&b, "chr1\t100\t%s\t%s\t%s\t.\tPASS\tAF=0.5\n", r[0], r[1], r[2])
+	}
+	path := filepath.Join(t.TempDir(), "calls.vcf")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vs, skipped, err := loadVariantsVCF(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, v := range vs {
+		kept = append(kept, v.ID+":"+v.Alt)
+	}
+	if want := "snv:G lower:acgtn indel:A multi:T"; strings.Join(kept, " ") != want {
+		t.Errorf("kept %v, want %s", kept, want)
+	}
+	if skipped.n != 8 || skipped.first != "chr1:100 G><DEL>" {
+		t.Errorf("skipped %+v, want 8, first chr1:100 G><DEL>", skipped)
+	}
+}
+
 // Configured variants also drive streamed output, and GenerateOpts
 // variants cannot be passed as well.
 func TestVariants_ConfiguredStream(t *testing.T) {

@@ -276,8 +276,9 @@ works; prefer the subcommands.
   each record is planted at its AF, independently per fragment.
   - **Prepare the panel:** `bcftools view -G -v snps,indels panel.vcf.gz |
     bcftools annotate -x '^INFO/AF' -Oz -o af.vcf.gz`. Without
-    `-v snps,indels`, symbolic SV alleles are written into reads (#40), and
-    genotype columns cost about 30 KB of memory per record.
+    `-v snps,indels`, records with symbolic SV, breakend or `*` alleles are
+    skipped with a warning (an error with `--strict-ref`; #40), and genotype
+    columns cost about 30 KB of memory per record.
   - **Cost:** on chr22:20–23 Mb at 30× (89,100 records) the run took 11.3 s
     against 6.1 s without variants, about 520 B of memory per record. It wrote
     a 346 MB `variants.tsv`, larger than the FASTQ. A whole-genome panel would

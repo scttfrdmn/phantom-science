@@ -47,18 +47,49 @@ import (
 // compressed when the name ends in .gz): CHROM, POS, ID, REF, the first ALT
 // of each record, and the allele frequency AF= from INFO (default 0.5, the
 // heterozygous frequency, when absent or outside [0, 1]). Records with REF or
-// ALT "." are skipped; an unparseable POS makes the variant position-blind.
+// ALT "." are skipped, and so are records whose REF or first ALT is not a
+// sequence of A, C, G, T and N (symbolic alleles such as <DEL>, breakends,
+// the * allele; #40), which cannot be written into a read; an unparseable
+// POS makes the variant position-blind.
 func LoadVariantsVCF(path string) ([]VariantRecord, error) {
+	records, _, err := loadVariantsVCF(path)
+	return records, err
+}
+
+// skippedAlleles counts the VCF records LoadVariantsVCF skips because an
+// allele is not a sequence (#40); first describes the first of them.
+type skippedAlleles struct {
+	n     int
+	first string
+}
+
+// isBases reports whether allele is a sequence of A, C, G, T and N (either
+// case): the only VCF alleles that can be written into a read.
+func isBases(allele string) bool {
+	for i := 0; i < len(allele); i++ {
+		switch allele[i] {
+		case 'A', 'C', 'G', 'T', 'N', 'a', 'c', 'g', 't', 'n':
+		default:
+			return false
+		}
+	}
+	return allele != ""
+}
+
+// loadVariantsVCF is LoadVariantsVCF, also counting the records skipped
+// because an allele is not a sequence.
+func loadVariantsVCF(path string) ([]VariantRecord, skippedAlleles, error) {
+	var skipped skippedAlleles
 	f, err := os.Open(path) // #nosec G304 -- the operator's VCF (--variants / variants_path)
 	if err != nil {
-		return nil, err
+		return nil, skipped, err
 	}
 	defer f.Close()
 	var r io.Reader = f
 	if strings.HasSuffix(path, ".gz") {
 		gz, err := gzip.NewReader(f)
 		if err != nil {
-			return nil, fmt.Errorf("opening gzip reader for %s: %w", path, err)
+			return nil, skipped, fmt.Errorf("opening gzip reader for %s: %w", path, err)
 		}
 		defer gz.Close()
 		r = gz
@@ -86,6 +117,13 @@ func LoadVariantsVCF(path string) ([]VariantRecord, error) {
 		if i := strings.IndexByte(alt, ','); i >= 0 {
 			alt = alt[:i] // the first ALT of a multi-allelic site
 		}
+		if !isBases(ref) || !isBases(alt) {
+			if skipped.n == 0 {
+				skipped.first = fmt.Sprintf("%s:%s %s>%s", fields[0], fields[1], ref, alt)
+			}
+			skipped.n++
+			continue
+		}
 		freq := 0.5
 		if len(fields) >= 8 {
 			freq = ParseAF(fields[7], freq)
@@ -96,7 +134,7 @@ func LoadVariantsVCF(path string) ([]VariantRecord, error) {
 		}
 		records = append(records, VariantRecord{ID: id, Ref: ref, Alt: alt, Freq: freq, Chromosome: fields[0], Position: pos})
 	}
-	return records, sc.Err()
+	return records, skipped, sc.Err()
 }
 
 // ParseAF returns the first AF=<value> of a VCF INFO column, or def when it
@@ -194,10 +232,18 @@ func (e *Engine) loadVariants() {
 		return
 	}
 	if c.VariantsPath != "" {
-		vs, err := LoadVariantsVCF(c.VariantsPath)
+		vs, skipped, err := loadVariantsVCF(c.VariantsPath)
 		if err != nil {
 			e.varErr = fmt.Errorf("loading variants from %s: %w", c.VariantsPath, err)
 			return
+		}
+		if skipped.n > 0 {
+			if c.StrictRef {
+				e.varErr = fmt.Errorf("%s: %d records have a REF or ALT that is not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s): remove them (bcftools view -v snps,indels) or unset strict_ref", c.VariantsPath, skipped.n, skipped.first)
+				return
+			}
+			fmt.Fprintf(e.logw, "   [warn] %d variants skipped: their REF or ALT is not a sequence of A, C, G, T and N (symbolic, breakend or * alleles; first: %s); set strict_ref / --strict-ref to make this an error\n",
+				skipped.n, skipped.first)
 		}
 		n, sum, err := manifest.HashFile(c.VariantsPath)
 		if err != nil {

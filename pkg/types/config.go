@@ -99,8 +99,10 @@ type SequencerConfig struct {
 	ReferenceRegion string `json:"reference_region,omitempty" yaml:"reference_region,omitempty"`
 
 	// StrictRef makes a positioned variant whose VCF REF does not match the
-	// reference an error; by default such variants are skipped and counted
-	// in one warning. Applies with ReferencePath.
+	// reference an error (with ReferencePath), and so a VCF record whose REF
+	// or first ALT is not a sequence of A, C, G, T and N (symbolic,
+	// breakend or * alleles, #40); by default such variants are skipped and
+	// counted in one warning.
 	StrictRef bool `json:"strict_ref,omitempty" yaml:"strict_ref,omitempty"`
 
 	// VariantsPath is a VCF (plain, or gzip/bgzip compressed as .gz) of
