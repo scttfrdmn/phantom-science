@@ -133,6 +133,24 @@ func (e *Engine) insertSizes() (types.InsertSizeSpec, error) {
 	return prof.InsertSize, nil
 }
 
+// gcBias returns the library GC bias of paired-end fragments sampled from
+// a reference (#36), or nil: with binned qualities, illumina.gc_bias
+// "profile", or empty with illumina.profile set, gives the profile's (the
+// default profile's when none is set); "none", or empty without a profile,
+// none. Single-end reads and fragments of generated bases are not biased.
+func (e *Engine) gcBias() (*illumina.GCBias, error) {
+	il := e.config.Illumina
+	if !e.config.PairedEnd || e.fragments == nil || !e.binnedQualities() ||
+		il.GCBias == types.IlluminaGCBiasNone || (il.GCBias == "" && il.Profile == "") {
+		return nil, nil
+	}
+	prof, err := e.illuminaProfile()
+	if err != nil || !prof.GCBias.Enabled() {
+		return nil, err
+	}
+	return &prof.GCBias, nil
+}
+
 // binnedQualities reports whether reads get Illumina binned qualities.
 func (e *Engine) binnedQualities() bool {
 	return !e.isONT() && e.illuminaSpec().QualityModel == types.IlluminaQualityBinned

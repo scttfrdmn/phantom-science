@@ -108,13 +108,14 @@ func TestIllumina_ProfileSelection(t *testing.T) {
 
 // Each profile gives its run's quality level (mean Q of each mate within
 // 0.1 of the run's, measured on 4,000 pairs of uniform bases) and, unless
-// illumina.insert_size is set, its run's insert sizes.
+// illumina.insert_size is set, its run's insert sizes. The GC bias is off:
+// the sampler records every fragment drawn, and the bias redraws some.
 func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 	for _, p := range illumina.Profiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			c := binnedConfig(t.TempDir())
 			c.ReadLength, c.ReadsPerBatch = p.Run.ReadLength, 4000
-			c.Illumina = types.IlluminaSpec{Profile: p.Name, Errors: types.IlluminaErrorsNone}
+			c.Illumina = types.IlluminaSpec{Profile: p.Name, Errors: types.IlluminaErrorsNone, GCBias: types.IlluminaGCBiasNone}
 			e := NewEngine(c)
 			defer e.Close()
 			s := &recordingSampler{}

@@ -159,6 +159,9 @@ type readPipeline struct {
 	legacy bool
 	// inserts samples paired-end fragment lengths (nil for single-end).
 	inserts *illumina.InsertSampler
+	// gcBias keeps paired-end fragments from the FragmentSampler by their
+	// GC (#36); nil keeps every fragment.
+	gcBias *illumina.GCBias
 	// fragments, when set, supplies fragment bases (and their reference
 	// position) in place of the HMM model or uniform bases.
 	fragments FragmentSampler
@@ -255,6 +258,9 @@ func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline
 		if p.inserts, err = illumina.NewInsertSampler(spec); err != nil {
 			return nil, err
 		}
+		if p.gcBias, err = e.gcBias(); err != nil {
+			return nil, err
+		}
 	}
 	if e.ref != nil {
 		if p.region != nil {
@@ -327,7 +333,7 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 		case p.inserts != nil:
 			frag, readStart, err = p.fragment(s.shared, length, &rec)
 		case p.fragments != nil:
-			frag, readStart, err = p.sampled(s.shared, length, &rec, p.fixedLength)
+			frag, readStart, err = p.sampled(s.shared, length, &rec, p.fixedLength, nil)
 		case p.region != nil:
 			readStart, err = p.start(s.shared, length)
 		}
@@ -421,7 +427,7 @@ func (p *readPipeline) start(r *rand.Rand, n int) (int64, error) {
 func (p *readPipeline) fragment(r *rand.Rand, length int, rec *seqread.Record) ([]byte, int64, error) {
 	n := p.inserts.Sample(r, length)
 	if p.fragments != nil {
-		return p.sampled(r, n, rec, true)
+		return p.sampled(r, n, rec, true, p.gcBias)
 	}
 	var start int64
 	if p.region != nil {
@@ -436,9 +442,17 @@ func (p *readPipeline) fragment(r *rand.Rand, length int, rec *seqread.Record) (
 
 // sampled returns n bases from the FragmentSampler, with the reference
 // mode's positioned variants applied (see applyReferenceVariants; trim keeps
-// the length at n), and records their position on rec and p.origin.
-func (p *readPipeline) sampled(r *rand.Rand, n int, rec *seqread.Record, trim bool) ([]byte, int64, error) {
+// the length at n), and records their position on rec and p.origin. With
+// a GC bias, fragments of n bases are drawn until bias keeps one (one
+// r.Float64() after each), before the variants are applied.
+func (p *readPipeline) sampled(r *rand.Rand, n int, rec *seqread.Record, trim bool, bias *illumina.GCBias) ([]byte, int64, error) {
 	chrom, start, minus, seq, err := p.fragments(r, n)
+	for attempt := 1; err == nil && bias != nil && !bias.Kept(r, seq); attempt++ {
+		if attempt == illumina.MaxGCAttempts {
+			return nil, 0, fmt.Errorf("sampling a fragment: none of %d fragments of %d bases kept by the GC bias (illumina.gc_bias none turns it off)", attempt, n)
+		}
+		chrom, start, minus, seq, err = p.fragments(r, n)
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("sampling a fragment: %w", err)
 	}

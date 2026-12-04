@@ -41,6 +41,16 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       non-reference base in both mates is a variant of the sample or a
       pre-sequencing change) and insert sizes of proper pairs.
 
+  gc OUTDIR REFERENCE.fa < SAM (minimap2 output)
+      Fragment GC (#36): for each proper pair (first mate, primary, both
+      mates mapped, MAPQ >= 30, on one contig), the GC content of the
+      reference bases between the pair's outer ends (REFERENCE, with its
+      .fai index), rounded half up to a whole percent as
+      illumina.GCPercent does; fragments with fewer than 90 % A/C/G/T
+      bases are left out (fragment_gc.tsv: gc_percent, fragments;
+      gc_summary.tsv: pairs, fragments, mean and SD of GC, and mean and
+      SD of the fragments' lengths).
+
   indels OUTDIR < name-grouped SAM (minimap2 output, with --MD)
       Indel errors (#30) where the mates of a proper pair overlap: an indel
       in one mate only (after left-normalisation) is a sequencing error.
@@ -53,6 +63,7 @@ All output is tab-separated with a header line.
 
 import itertools
 import math
+import mmap
 import os
 import re
 import statistics
@@ -1502,6 +1513,75 @@ def structure_stats(outdir, paths, bins=NOVASEQ_BINS):
     write_tsv(os.path.join(outdir, "structure.tsv"), ["section", "mate", "key", "value"], rows)
 
 
+class FastaSlices:
+    """Reference bases by coordinate, read through the .fai index from a
+    memory map (no copy of the genome in memory)."""
+
+    def __init__(self, path):
+        self.fai = {}
+        with open(path + ".fai", encoding="ascii") as f:
+            for line in f:
+                name, length, off, lb, lw = line.split("\t")[:5]
+                self.fai[name] = (int(length), int(off), int(lb), int(lw))
+        self.file = open(path, "rb")
+        self.mm = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
+
+    def bases(self, chrom, start, end):
+        """Upper-cased bases [start, end) (0-based) of chrom."""
+        length, off, lb, lw = self.fai[chrom]
+        end = min(end, length)
+        a = off + (start // lb) * lw + start % lb
+        b = off + (end // lb) * lw + end % lb
+        return self.mm[a:b].replace(b"\n", b"").replace(b"\r", b"").upper()
+
+
+def gc_percent(b):
+    """illumina.GCPercent: the share of G+C among A/C/G/T bases in whole
+    percent, rounded half up; None without A/C/G/T bases."""
+    gc = b.count(b"G") + b.count(b"C")
+    acgt = gc + b.count(b"A") + b.count(b"T")
+    if acgt == 0:
+        return None, 0
+    return (200 * gc + acgt) // (2 * acgt), acgt
+
+
+def gc_stats(outdir, ref_path, stream):
+    ref = FastaSlices(ref_path)
+    hist = [0] * 101
+    pairs = 0
+    lsum = lsq = 0.0
+    for line in stream:
+        if line.startswith("@"):
+            continue
+        f = line.split("\t", 10)
+        flag = int(f[1])
+        if flag & 0x900 or not flag & 0x40:
+            continue
+        pairs += 1
+        if not flag & 0x2 or flag & 0xC or int(f[4]) < MIN_MAPQ or f[6] != "=" or int(f[8]) == 0:
+            continue
+        tlen = int(f[8])
+        # TLEN is the signed outer span; the leftmost mate's is positive.
+        start = int(f[3]) - 1 if tlen > 0 else int(f[7]) - 1
+        if f[2] not in ref.fai or start < 0:
+            continue
+        b = ref.bases(f[2], start, start + abs(tlen))
+        k, acgt = gc_percent(b)
+        if k is None or acgt < 0.9 * abs(tlen):
+            continue
+        hist[k] += 1
+        lsum += abs(tlen)
+        lsq += tlen * tlen
+    n = sum(hist)
+    mean = sum(k * v for k, v in enumerate(hist)) / n if n else 0
+    sd = math.sqrt(sum(v * (k - mean) ** 2 for k, v in enumerate(hist)) / n) if n else 0
+    write_tsv(os.path.join(outdir, "fragment_gc.tsv"), ["gc_percent", "fragments"], [[k, v] for k, v in enumerate(hist)])
+    write_tsv(os.path.join(outdir, "gc_summary.tsv"), ["key", "value"],
+              [["pairs", pairs], ["fragments", n], ["mean_gc_percent", fmt(mean)], ["sd_gc_percent", fmt(sd)],
+               ["mean_length", fmt(lsum / n if n else 0)],
+               ["sd_length", fmt(math.sqrt(max(lsq / n - (lsum / n) ** 2, 0)) if n else 0)]])
+
+
 def main(argv):
     if len(argv) < 3:
         raise SystemExit(__doc__)
@@ -1515,6 +1595,8 @@ def main(argv):
         pair_stats(outdir, argv[3:5], argv[5])
     elif cmd == "sam" and len(argv) == 3:
         sam_stats(outdir, sys.stdin)
+    elif cmd == "gc" and len(argv) == 4:
+        gc_stats(outdir, argv[3], sys.stdin)
     elif cmd == "indels" and len(argv) == 3:
         indel_stats(outdir, sys.stdin)
     elif cmd == "structure" and len(argv) in (5, 6):

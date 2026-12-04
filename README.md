@@ -68,7 +68,24 @@ on `main` but not in a tagged release yet.
   3.8–5.5e-6 and 6.5–8.7e-6), mostly as slips in long homopolymers and tandem
   repeats (`scripts/acceptance/illumina_indels.sh`); reads keep their length.
   `illumina.errors: substitutions` (`--illumina-errors substitutions`)
-  leaves them out (byte-identical to the output before indel errors). It is
+  leaves them out (byte-identical to the output before indel errors).
+  Library GC bias (since 0.17.0): with `--reference` and a single-run
+  profile named, paired-end fragments are kept by their GC as that run's
+  library kept them. DRR276626's library kept fragments of 60–66 % GC 1.4
+  times as often as fragments of 30 %; ERR15600747's (SureSelect QXT) kept
+  those of 54–57 % 1.4 times as often as 30 % and 1.7 times as often as
+  20 %; the PCR-free DRR394916 is flat (±3 %) from 26 to 65 %. Reads then match
+  their run's fragment GC to the sampling floor: total variation distance
+  0.009–0.010, from 0.012–0.049 without the bias
+  (`scripts/acceptance/illumina_gcbias.sh`). The sequence classifier
+  against the run falls by 0.007–0.009 for DRR276626 and ERR15600747, and
+  by at most 0.002 for DRR394916. `novaseq6000-pooled` has no GC bias: at
+  the never-fitted runs' own insert sizes, its pooled fit brought one of
+  three closer and two further. Like the insert size, the bias belongs to
+  the library, so it is off when no profile is named, and
+  `illumina.gc_bias: none` (`--illumina-gc-bias none`) turns it off for a
+  named one. A fragment the bias does not keep is redrawn at the same
+  insert size; this costs up to 7 % more CPU (DRR394916). It is
   not validated beyond 151 cycles
   or for other instruments (MiSeq writes unbinned qualities; NovaSeq X uses other
   values). The model takes any run's binned values (since 0.17.0), but HiSeq X

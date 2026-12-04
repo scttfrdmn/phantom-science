@@ -256,7 +256,39 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
   times more frequent than in human DNA.
 - **Reads sampled from hg38** are close to real by 4-mer content (0.518).
   What remains: satellite-type 4-mers (GGAA, ATTC, TGGA) and CpG 4-mers are
-  more frequent in real reads, and real GC is 0.414 against 0.408.
+  more frequent in real reads, and so is poly-G in read 2.
+- **Library GC bias (#36).** Measured per fragment, on the reference
+  bases between the outer ends of each proper pair (MAPQ ≥ 30), against
+  reads generated without the bias at the run's insert sizes and aligned
+  the same way, so that mappability and the filter cancel
+  (`scripts/acceptance/illumina_gcbias.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/gcbias/`):
+  - The libraries differ. DRR276626 kept fragments of 60–66 % GC 1.4
+    times as often as fragments of 30 %. ERR15600747 (SureSelect QXT) kept
+    54–57 % fragments 1.7 times as often as 20 % ones. PCR-free DRR394916
+    is flat (±3 %) from 26 to 65 %, keeps fewer fragments above that, and
+    more below 22 %. All three drop above about 66 %.
+  - The bias is the smoothed ratio of the two fragment-GC distributions:
+    local-linear in log ratio, inverse-variance weights, bandwidth by
+    leave-one-out cross-validation, 2–4 %. A fragment is kept with that
+    ratio over its maximum, and redrawn at the same insert size otherwise.
+  - Closed loop: generated fragments are within 0.009–0.010 of their run
+    (total variation distance; two samples of one distribution are about
+    0.009 apart), against 0.012–0.049 without the bias. Against its own
+    run, the sequence classifier falls by 0.007–0.009 for DRR276626 and
+    ERR15600747, and by at most 0.002 for DRR394916. Each run's mean read
+    GC is reproduced: DRR276626 0.4146 generated against 0.4144 real.
+  - Not general: fitted to the three runs pooled and applied to the three
+    never-fitted runs, each at its own insert sizes (fragment GC spreads
+    more in short fragments), the bias brought ERR12737258 closer (0.027
+    to 0.016) but DRR260182 (0.016 to 0.027) and SRR30646135 (0.015 to
+    0.019) further. So `novaseq6000-pooled` has no GC bias, and a profile's
+    bias applies only when the profile is named, as its insert sizes do.
+    Real runs are 0.019–0.077 apart.
+  - CpG is still short. Read-1 CpG observed/expected is 0.258–0.270 in
+    the six runs and 0.243–0.254 in reads generated from hg38, with or
+    without the bias (`read_cpg.tsv`). The fragment GC bias does not move
+    it, so CpG enrichment stays open in #36.
 - **Qualities now depend on the read's bases (#35)**, which brought the
   quality classifier from 0.586 to 0.524. Real NovaSeq qualities depend on
   the base's context more than on the base itself (R1 P(Q25) 0.047 after TT,

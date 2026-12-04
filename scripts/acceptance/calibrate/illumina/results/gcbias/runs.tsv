@@ -1,0 +1,21 @@
+set	study	center	library_protocol	nominal_insert	read_length	pairs	md5_r1	md5_r2
+DRR276626	PRJDB11215	SAGA_U		626	151	200000	e74f844a2a16d15b10496df2f99b62c2	e2e45360457951787657ecb23c69d9b3
+DRR394916	PRJDB13883	NCCHD	TruSeq DNA PCR Free Kit	567	151	200000	c7676887d9c4de2b4a37736318084451	4df7119fc82eb558af41a8e76c63af77
+ERR15600747	PRJEB97783	European Bioinformatics Institute;SOTON	Peripheral blood mononuclear cell samples via venipuncture Qiagne DNeasy column extraction Agilent SureSelect QXT whole genome library preparation kit		150	200000	7992b99621cde9121271dc1e2ad43db5	89d645ed8d00d83b5967baf45830af5c
+DRR260182	PRJDB10898	NCCRI	TruSeq Nano DNA Library Prep Kit	292	150	200000	d35c7df4a75d810b63b0885f1d5eb9c7	321f20bfd1e6639091cbfcc7f14977b3
+SRR30646135	PRJNA200694	SUB14721553			151	200000	674edb2da5615854d80b2f8ad36e11b4	8f973726f7969019a89223425fc6f537
+ERR12737258	PRJEB73282	MRC Weatherall Institute of Molecular Medicine Clinical Genetics Group;MRC WIMM CGG			150	200000	90c512b51ca2c13f4518119838babe9d	8f2530ce709a611f77c4e8b51ff9c72b
+nobias-novaseq6000-pooled			generated, novaseq6000-pooled, gc_bias none (seed 1)		151	200000	2aa8c282e731f93d67271ac22da5840c	1b7e13bc923e4da186588e95784342aa
+nobias-novaseq6000-drr394916			generated, novaseq6000-drr394916, gc_bias none (seed 1)		151	200000	f78160748d167b5eebd8ff984382540c	4c899c34354782b4146133e67609dc8a
+nobias-novaseq6000-drr276626			generated, novaseq6000-drr276626, gc_bias none (seed 1)		151	200000	7b1059ac8931b4fb30cf919f27959d43	0d32557de578db97911ad21cd41f8629
+nobias-novaseq6000-err15600747			generated, novaseq6000-err15600747, gc_bias none (seed 1)		150	200000	ce3332ca33ff9bc1ab45993dab9dca7a	ab320b41d8a5faf3cc68dd2f8acd554a
+generated-novaseq6000-pooled			generated, novaseq6000-pooled, gc_bias profile (seed 1)		151	200000	73c48a75c2baa956a95a08effbe6901b	448365ce29303cbd095b684f6f69fcce
+generated-novaseq6000-drr394916			generated, novaseq6000-drr394916, gc_bias profile (seed 1)		151	200000	30cefdf7e304e1f8ae33245311b4750c	16777f2111aefe72c93f23113779cf6f
+generated-novaseq6000-drr276626			generated, novaseq6000-drr276626, gc_bias profile (seed 1)		151	200000	d37d081cb5a5114c12c54b7e2218f1b1	82c3d088e873ff90d00cd93df1698350
+generated-novaseq6000-err15600747			generated, novaseq6000-err15600747, gc_bias profile (seed 1)		150	200000	6b984db1afd6f9a63880ed85c1e4ce09	ad37d52680bb3a5a399a87875127d267
+matched-DRR260182-nobias			generated, novaseq6000-pooled, gc_bias none, inserts of DRR260182 (seed 1)		150	200000	7891f48504cbaa1f1e51466b249a237a	fe4350ba3b10b367aad3f1c1bc9e2ff2
+matched-DRR260182-novaseq6000-pooled			generated, novaseq6000-pooled, gc_bias profile, inserts of DRR260182 (seed 1)		150	200000	d24a25db2215ac02d98000e64a29e4b3	a43e7eb9ca6d8a9086242685c3895fe3
+matched-SRR30646135-nobias			generated, novaseq6000-pooled, gc_bias none, inserts of SRR30646135 (seed 1)		151	200000	bdd19def59dae87b613f0699370e257a	ab954c20b1506a15ed31895dcc9b7e9d
+matched-SRR30646135-novaseq6000-pooled			generated, novaseq6000-pooled, gc_bias profile, inserts of SRR30646135 (seed 1)		151	200000	745414def4c4a9896f7e726d69de7cf7	145449b98174feb174464845d9421f95
+matched-ERR12737258-nobias			generated, novaseq6000-pooled, gc_bias none, inserts of ERR12737258 (seed 1)		150	200000	acfd9c01fcbcc91faec4a34327476fa6	946c9ae89ea3296e06af25679f3eb9ed
+matched-ERR12737258-novaseq6000-pooled			generated, novaseq6000-pooled, gc_bias profile, inserts of ERR12737258 (seed 1)		150	200000	fa0e2280823dce0d9472d2f9748f0056	86a6f929807158d0d12afae187093957

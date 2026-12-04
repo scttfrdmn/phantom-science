@@ -14,6 +14,7 @@ is missing.
 | `pycoqc.sh` | PycoQC reads a generated `sequencing_summary.txt` | #16 | Passed: PycoQC 2.5.2 counted all 537 reads |
 | `illumina_heldout.sh` | The Illumina run profiles (three single-run, one pooled) against three held-out NovaSeq 6000 runs and against real-run-vs-real-run distances | #35, #36 | Run 2026-10-25: results in `calibrate/illumina/results/heldout/` (see below) |
 | `illumina_indels.sh` | Illumina indel error rates where mates overlap (three fitted runs, their pool, three held-out runs), the fit of the indel model, and the closed loop on generated reads | #30 | Run 2026-10-25: results in `calibrate/illumina/results/indels/` (see below) |
+| `illumina_gcbias.sh` | Library GC bias: fragment GC of real pairs against reads generated without the bias, each profile's fit, the closed loop, the never-fitted runs at their own insert sizes, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/gcbias/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -305,6 +306,74 @@ index.
 | generated, novaseq6000-pooled | 3,000,000 | 4.6·10⁻⁶ (3.4-6.1), 50 | 7.4·10⁻⁶ (5.9-9.2), 81 |
 | generated, novaseq6000-err15600747 | 2,000,000 | 5.2·10⁻⁶ (4.6-6.0), 230 | 7.8·10⁻⁶ (7.0-8.7), 342 |
 | generated without indel errors (floor) | 2,000,000 | 1.1·10⁻⁷ (0.4-2.7), 5 | 2.0·10⁻⁷ (0.9-3.9), 9 |
+
+## illumina_gcbias.sh (#36)
+
+```sh
+scripts/acceptance/illumina_gcbias.sh hg38.primary.fa
+```
+
+Measures the library GC bias of the runs of `RUNS` (the profiles' three
+runs and the three never-fitted ones; the first 200,000 pairs of each,
+streamed from ENA). The method (`illumina_stats.py gc`):
+- a fragment is the reference between the outer ends of a proper pair
+  (MAPQ ≥ 30), and its GC is the share of G+C to a whole percent;
+- each profile's reads are generated from the reference without the bias
+  (`gc_bias none`), at the profile's insert sizes, then aligned and
+  measured the same way;
+- the ratio of the two distributions is the bias, since mappability and the
+  filter act on both alike.
+
+`fit_gc.py` smooths the log ratio (local-linear, bandwidth chosen by
+leave-one-out cross-validation) and writes
+`internal/genomics/illumina/profile_gc.go`, then:
+- **Closed loop:** reads generated with each fit, measured the same way
+  (`generated-PROFILE`).
+- **Held-out runs:** each never-fitted run generated at its own read length
+  and insert sizes, without the bias and with the `HELDOUT_PROFILES` fits
+  (`matched-RUN-*`). Fragment GC spreads more in short fragments, so only
+  these compare a bias with a run it was not fitted to.
+- **Shipping:** `profile_gc.go` is written again with the `SHIP` profiles
+  only.
+- **Classifiers:** `run_e2e_tests` on each shipped single-run profile
+  against its run, compared with `illumina_heldout.sh`'s committed results.
+- **Reads:** read 1's GC and CpG observed/expected for each run and each
+  profile's `nobias` and `generated` sets.
+
+Results are in `calibrate/illumina/results/gcbias/`:
+- `gc_fit.tsv`: every fit, and whether it is shipped;
+- `gc_compare.tsv`: each set's mean and SD of fragment GC, and its total
+  variation distance to every run;
+- `gc_spread.tsv` and `gc_heldout.tsv`;
+- `classifier_own_run.tsv` and `classifiers/`;
+- `read_cpg.tsv`;
+- `runs.tsv` (ENA metadata, md5 of the reads) and `run.tsv`;
+- per set, `fragment_gc.tsv` and `gc_summary.tsv`.
+
+Each `TestCalibration_GC*` test checks that the profiles agree with these
+tables. A run takes about 25 minutes on 14 cores once the reads are
+downloaded (ENA streamed each file in 2 to 10 minutes), and the minimap2
+index needs 9 GB.
+
+| Set | Distance to its run(s), no bias | With the bias |
+|---|---|---|
+| novaseq6000-drr394916 (DRR394916, PCR-free) | 0.012 | 0.010 |
+| novaseq6000-drr276626 (DRR276626) | 0.035 | 0.009 |
+| novaseq6000-err15600747 (ERR15600747, SureSelect QXT) | 0.049 | 0.010 |
+| novaseq6000-pooled fit (three runs; not shipped) | 0.030 | 0.008 |
+
+| Never-fitted run (own inserts) | No bias | Pooled fit |
+|---|---|---|
+| DRR260182 (TruSeq Nano, 293 ± 61) | 0.016 | 0.027 |
+| SRR30646135 (429 ± 94) | 0.015 | 0.019 |
+| ERR12737258 (317 ± 61) | 0.027 | 0.016 |
+
+Two samples of one distribution, at these sizes, are about 0.009 apart;
+real runs are 0.019 to 0.077 apart.
+
+The bias leaves CpG where it was: CpG observed/expected is 0.258 to 0.270
+in the runs' reads and 0.243 to 0.254 in generated reads, with or without
+the bias.
 
 ## transcriptome_bambu.sh (#13)
 

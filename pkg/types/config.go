@@ -250,6 +250,10 @@ const (
 	IlluminaErrorsNone          = "none"
 	InsertSizeNormal            = "normal"
 	InsertSizeLognormal         = "lognormal"
+	// IlluminaGCBiasProfile and IlluminaGCBiasNone are the values of
+	// IlluminaSpec.GCBias.
+	IlluminaGCBiasProfile = "profile"
+	IlluminaGCBiasNone    = "none"
 	// The default insert size is lognormal with the mean and SD measured on
 	// proper pairs of NovaSeq 6000 run DRR276626 aligned to GRCh38 (454.5 ±
 	// 99.8, right-skewed; scripts/acceptance/illumina_calibrate.sh), the
@@ -302,6 +306,14 @@ type IlluminaSpec struct {
 	// profile's measured distribution; else the WithDefaults default,
 	// lognormal 455 ± 100.
 	InsertSize InsertSizeSpec `json:"insert_size,omitzero" yaml:"insert_size,omitempty"`
+	// GCBias is the library GC bias of paired-end fragments sampled from a
+	// reference (#36): "profile", the bias measured on the profile's run
+	// (the default profile's when Profile is empty; novaseq6000-pooled has
+	// none), or "none", fragments drawn uniformly. Empty means "profile" when Profile is set and
+	// "none" when it is not, the rule of InsertSize: the bias belongs to
+	// the library. Single-end reads and reads without a reference are not
+	// biased. It needs quality_model binned.
+	GCBias string `json:"gc_bias,omitempty" yaml:"gc_bias,omitempty"`
 }
 
 // InsertSizeSpec is the fragment (insert) length distribution of paired-end
@@ -360,6 +372,15 @@ func (s IlluminaSpec) Validate() error {
 	case IlluminaErrorsQuality, IlluminaErrorsSubstitutions, IlluminaErrorsNone:
 	default:
 		return fmt.Errorf("unknown illumina errors %q: want quality, substitutions or none", s.Errors)
+	}
+	switch s.GCBias {
+	case "", IlluminaGCBiasNone:
+	case IlluminaGCBiasProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina gc_bias profile needs quality_model binned, not %s", s.QualityModel)
+		}
+	default:
+		return fmt.Errorf("unknown illumina gc_bias %q: want profile or none", s.GCBias)
 	}
 	is := s.InsertSize
 	switch is.Dist {
