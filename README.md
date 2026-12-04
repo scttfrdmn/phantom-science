@@ -237,7 +237,8 @@ works; prefer the subcommands.
   carry the same allele. Every ALT of a multi-allelic record is used with its
   own AF, and the ALTs at one position are one draw. A variant inside a
   longer REF (a SNV in a deletion) keeps its AF too and is never on the same
-  fragment as the longer one (#41). With
+  fragment as the longer one (#41). `--variants-sample NAME` plants one
+  sample's phased genotype instead (see Diploid individuals below). With
   `--reference`, variants are placed at their reference coordinates and a REF
   that does not match is skipped with a warning (an error with
   `--strict-ref`, before anything is written). Without a reference,
@@ -282,30 +283,51 @@ works; prefer the subcommands.
   - **Prepare the panel:** `bcftools view -G -v snps,indels panel.vcf.gz |
     bcftools annotate -x '^INFO/AF' -Oz -o af.vcf.gz`. Without
     `-v snps,indels`, records with symbolic SV, breakend or `*` alleles are
-    skipped with a warning (an error with `--strict-ref`; #40), and genotype
-    columns cost about 30 KB of memory per record.
+    skipped with a warning (an error with `--strict-ref`; #40). Genotype
+    columns are read but not kept (#42): the 3,202-sample chr22:20–23 Mb
+    slice of the 1kGP panel loads in 1.0 s and 102 MB, against 3.8 s and
+    2.0 GB before 0.17.0.
   - **Cost:** on chr22:20–23 Mb at 30× (89,100 records) the run took 11.3 s
     against 6.1 s without variants, about 520 B of memory per record. It wrote
     a 346 MB `variants.tsv`, larger than the FASTQ. A whole-genome panel would
     need about 45 GB of memory and about 340 GB of `variants.tsv` at 30×;
     `-i 'INFO/AF>=0.01'` keeps 22 % of records.
-  - **Not planted (#41):** a second record at one position, and a record inside
-    a longer REF drawn first.
+  - **Overlapping records (#41):** records at one position are one draw, and
+    a record inside a longer REF is drawn after it, so both keep their AF.
+    On the run above (89,100 records, 300,000 pairs) the ALTs planted were
+    0.998, 0.993 and 1.001 of those expected for records sharing a position,
+    records inside a longer REF and the rest; before 0.17.0 they were 0.42,
+    0.88 and 0.999, and 760 records were never planted. Over the 7,339
+    records with enough coverage to test, the per-record z-score has mean
+    0.00 and SD 1.00. Draws that cannot give every record its AF, where the
+    AFs of overlapping records sum to more than 1, are counted in a warning
+    (50 here, from one position). The run takes about 12 % more CPU.
 
-  **Diploid individuals:** genotypes are not read (#42). Build the two
-  haplotypes and use them as one reference:
-  1. `bcftools view -s SAMPLE -c 1 panel.vcf.gz | bcftools view -v snps,indels`
-  2. `bcftools consensus -H 1` and `-H 2` (with `--chain hapN.chain`).
-  3. Rename the contigs `_hap1` and `_hap2`, concatenate them, and run
-     `samtools faidx`.
-  4. Generate with depth × haploid length × 2 (GRCh38 at 30×: 176.3G).
-
-  Measured on HG00096 (180 Mbases): reads split evenly between the haplotypes
-  (298,084 / 297,943 fragments). Caveats:
-  - `truth.tsv` is in haplotype coordinates; use the chain files to map back.
-  - For males keep one X/Y copy outside the PARs (not tested).
-  - Memory for a whole diploid genome is about 12.6 GB (8 GB with `GOMEMLIMIT`,
-    extrapolated).
+  **Diploid individuals** (#42): `--variants-sample NAME` (`variants_sample`)
+  plants one sample's phased genotype instead of drawing variants at their
+  AF. Each fragment comes from haplotype 1 or 2 with probability 1/2 and
+  carries that haplotype's alleles, so depth is set per haploid genome as
+  without a sample (GRCh38 at 30×: `--total-bases 88.1G`). Reads and
+  `truth.tsv` stay in reference coordinates, and `variants.tsv` gains the
+  genotype and the haplotype of each fragment.
+  - **Prepare the VCF:** `bcftools view -s SAMPLE -c 1 panel.vcf.gz -Oz -o
+    sample.vcf.gz` makes a much smaller file; the full panel also works.
+  - **Measured** on HG00096, chr22:20–23 Mb at 30× from the 1kGP phased
+    panel (5,349 ALTs: 3,384 on one haplotype, 1,965 on both): 65,370 of
+    131,095 fragments with variants came from haplotype 2 (0.499), and every
+    carried ALT was on each covering fragment of its haplotype, except
+    where the panel puts two overlapping ALTs on one haplotype. HG00096 has
+    five such pairs: one is not planted and the plantings lost are counted
+    in a warning (91 here).
+  - **Genotypes:** unphased heterozygous genotypes (`0/1`) are an error,
+    phase sets (`PS`) are ignored (every `|` genotype is taken as phased
+    along the chromosome, as in statistically phased panels), a missing
+    allele (`.`) is planted as REF with a warning, and a haploid genotype
+    is on both haplotypes.
+  - **Sex chromosomes:** a male's X outside the PARs is haploid in the VCF
+    and planted on both haplotypes, but it is still sampled at autosomal
+    depth. Use `--region` to leave out X and Y, or generate them separately
+    at half the depth.
 
 ### Nanopore options (since 0.8.0)
 

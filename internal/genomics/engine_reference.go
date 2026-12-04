@@ -325,9 +325,7 @@ func (p *readPipeline) applyReferenceVariants(r *rand.Rand, pv *posVariants, o o
 		}
 	}
 	out, _, unmet := injectAtPositionLog(r, fwd, nil, o.start, local, p.planted, &p.draws)
-	if unmet > 0 {
-		p.e.countUnmetDraws(unmet)
-	}
+	p.unmet += unmet
 	if trim {
 		if len(out) < n {
 			out = plain

@@ -116,6 +116,15 @@ type SequencerConfig struct {
 	// name, size and SHA-256 (not this path).
 	VariantsPath string `json:"variants_path,omitempty" yaml:"variants_path,omitempty"`
 
+	// VariantsSample, with VariantsPath, plants the phased genotype of this
+	// VCF sample instead of drawing each variant at its AF (#42): each read
+	// (paired-end: each fragment) comes from one of the sample's two
+	// haplotypes, drawn with probability 1/2, and carries that haplotype's
+	// alleles. Only the ALTs the sample carries are kept; an unphased
+	// heterozygous genotype is an error. The variants table gains the
+	// genotype and the haplotype.
+	VariantsSample string `json:"variants_sample,omitempty" yaml:"variants_sample,omitempty"`
+
 	// VariantsRegion is, without ReferencePath, the region reads are placed
 	// in for positioned variants: "contig:start-end", 1-based inclusive.
 	// Empty: the span of the positioned variants plus one read length on

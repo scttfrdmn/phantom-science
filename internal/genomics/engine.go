@@ -308,6 +308,8 @@ type fileJob struct {
 	// plain writes the records uncompressed whatever the output
 	// compression (regeneration, which discards them).
 	plain bool
+	// unmet, when set, receives the file's unmet variant draws.
+	unmet *int
 }
 
 // generateFASTQFile writes and finalizes one file and returns its final path.
@@ -385,7 +387,12 @@ func (e *Engine) UnmetVariantDraws() int64 {
 
 // reportUnmetDraws warns about the unmet draws counted since before.
 func (e *Engine) reportUnmetDraws(before int64) {
-	if n := e.UnmetVariantDraws() - before; n > 0 {
+	n := e.UnmetVariantDraws() - before
+	switch {
+	case n <= 0:
+	case e.config.VariantsSample != "":
+		fmt.Fprintf(e.logw, "   [warn] %d ALT alleles of sample %s were not planted: they overlap another ALT of the same haplotype\n", n, e.config.VariantsSample)
+	default:
 		fmt.Fprintf(e.logw, "   [warn] %d variant draws could not give each variant its AF: the AFs of overlapping variants sum to more than 1\n", n)
 	}
 }
@@ -428,12 +435,19 @@ func (e *Engine) writeFileStream(w io.Writer, truth, variants *os.File, j fileJo
 	if variants != nil {
 		p.planted = &plantLog{}
 		p.variants = bufio.NewWriterSize(variants, 64*1024)
-		p.variants.WriteString(variantsHeader) // #nosec G104 -- bufio errors are sticky and surface at Flush
+		header := variantsHeader
+		if e.config.VariantsSample != "" {
+			header = variantsHeaderGT
+		}
+		p.variants.WriteString(header) // #nosec G104 -- bufio errors are sticky and surface at Flush
 	}
 	var serial int64
 	spec := batchSpec{batch: j.batch, reads: j.reads, mates: []int{j.mate}, file: j.path, shared: shared}
 	if _, err := p.writeBatch(bw, r, spec, &serial); err != nil {
 		return err
+	}
+	if j.unmet != nil {
+		*j.unmet += p.unmet
 	}
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("writing FASTQ record: %w", err)
@@ -488,6 +502,11 @@ type VariantRecord struct {
 	Freq       float64
 	Chromosome string // "" → position-blind (legacy)
 	Position   int64  // 0 → position-blind; 1-based VCF when > 0
+	// Haps and GT are set for the variants of a sample (variants_sample,
+	// #42): Haps has bit 0 set when haplotype 1 carries the ALT and bit 1
+	// when haplotype 2 does, and GT is the sample's VCF genotype.
+	Haps uint8
+	GT   string
 }
 
 // GenomicRegion is a half-open [Start, End) interval in 0-based coordinates.
@@ -604,6 +623,7 @@ func (e *Engine) writeStreams(w io.Writer, opts GenerateOpts, obs ReadObserver, 
 		if err != nil {
 			return err
 		}
+		e.countUnmetDraws(p.unmet)
 		if stopped || (plan.bases > 0 && b.bases >= plan.bases) {
 			break
 		}

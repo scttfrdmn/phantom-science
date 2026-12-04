@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -14,8 +15,8 @@ import (
 // drawTally runs n allele draws of variants (sorted by descending position)
 // in a 60-base window and counts how many draws planted each variant's ALT
 // (by ID), and how many planted none. It fails when two planted ALTs
-// overlap, or a REF is to be written for a record whose span covers a
-// planted ALT (such a record is blocked).
+// overlap, or a REF is to be written for a site inside a planted ALT (such
+// a site is not drawn).
 func drawTally(t *testing.T, n int, variants []VariantRecord) (alts map[string]int, none, unmet int) {
 	t.Helper()
 	r := testRand()
@@ -34,8 +35,8 @@ func drawTally(t *testing.T, n int, variants []VariantRecord) (alts map[string]i
 				}
 			}
 			for _, b := range d.refs {
-				if b.off < a.off && b.off+int64(len(b.v.Ref)) > a.off {
-					t.Fatalf("draw %d: REF of %s written over the ALT of %s", i, b.v.ID, a.v.ID)
+				if b.off >= a.off && b.off < a.off+int64(len(a.v.Ref)) {
+					t.Fatalf("draw %d: REF of %s written inside the ALT of %s", i, b.v.ID, a.v.ID)
 				}
 			}
 		}
@@ -112,8 +113,8 @@ func TestDraw_RecordInsideLongerREFKeepsItsAF(t *testing.T) {
 }
 
 // When overlapping AFs sum to more than 1 no draw can honour them: a site's
-// records are scaled to sum to 1, a record whose span cannot be free of ALT
-// often enough is capped, and every such draw is counted.
+// records are scaled to sum to 1, a record covered by ALTs too often is
+// capped, and every such draw is counted.
 func TestDraw_InconsistentAFsAreCounted(t *testing.T) {
 	const n = 20000
 	alts, none, unmet := drawTally(t, n, []VariantRecord{
@@ -127,8 +128,8 @@ func TestDraw_InconsistentAFsAreCounted(t *testing.T) {
 		{ID: "snv", Chromosome: "chr1", Position: 23, Ref: "A", Alt: "G", Freq: 0.8},
 		{ID: "del", Chromosome: "chr1", Position: 20, Ref: "AAAAAA", Alt: "A", Freq: 0.5},
 	})
-	// The deletion fits only where the SNV is REF (0.2 of draws).
-	if unmet != n || !within(alts["snv"], n, 0.8) || !within(alts["del"], n, 0.2) {
+	// The deletion is drawn first; the SNV fits only where it is REF.
+	if unmet != n || !within(alts["snv"], n, 0.5) || !within(alts["del"], n, 0.5) {
 		t.Errorf("SNV 0.8 in deletion 0.5: snv %d, del %d of %d, unmet %d", alts["snv"], alts["del"], n, unmet)
 	}
 }
@@ -165,11 +166,11 @@ func TestDraw_NonOverlappingIsBernoulli(t *testing.T) {
 	}
 }
 
-// Writing the drawn alleles. REF bases (region mode writes them over
-// generated bases) go first, so a deletion drawn ALT removes the REF of a
-// record inside it. A deletion blocked by an ALT inside its span writes
-// nothing. The log records both REFs when neither is ALT, and only the
-// planted ALT otherwise.
+// Writing the drawn alleles. The deletion is drawn first. REF bases (region
+// mode writes them over generated bases) go first, so a SNV drawn ALT
+// inside a deletion drawn REF sits in the deletion's REF bases, and a
+// deletion drawn ALT leaves the SNV undrawn. The log records both REFs when
+// neither is ALT, and only the planted ALT otherwise.
 func TestInjectAtPosition_NestedAllelesWritten(t *testing.T) {
 	vs := []VariantRecord{
 		{ID: "snv", Chromosome: "chr1", Position: 13, Ref: "A", Alt: "G", Freq: 0.5},
@@ -189,13 +190,14 @@ func TestInjectAtPosition_NestedAllelesWritten(t *testing.T) {
 			}
 			kinds = append(kinds, kind)
 		}
+		sort.Strings(kinds)
 		key := strings.Join(kinds, ",")
 		var want string
 		switch key {
-		case "snv:REF,del:REF":
+		case "del:REF,snv:REF":
 			want = base[:9] + "AAAAAA" + base[15:]
 		case "snv:ALT":
-			want = base[:12] + "G" + base[13:]
+			want = base[:9] + "AAAGAA" + base[15:]
 		case "del:ALT":
 			want = base[:9] + "A" + base[15:]
 		default:
@@ -309,5 +311,47 @@ func TestVariants_OverlappingRecordsKeepTheirAF(t *testing.T) {
 		if !bytes.Equal(data, eight[name]) {
 			t.Errorf("%s differs between 1 and 8 workers", name)
 		}
+	}
+}
+
+// The unmet-draw count is taken once per written fragment: not again for
+// read 2's file, which regenerates read 1's fragments, nor for units that
+// a bases target discards or cuts. So it equals the fragments that carry
+// the inconsistent site, whatever the number of workers.
+func TestVariants_UnmetDrawsCountedOncePerFragment(t *testing.T) {
+	ref := writeTestReference(t)
+	s := ref.seqs["chr2"]
+	next := map[byte]byte{'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+	b := s[2499]
+	vs := []VariantRecord{ // AF 0.7 + 0.6 at one position: every draw is unmet
+		{ID: "a", Chromosome: "chr2", Position: 2500, Ref: string(b), Alt: string(next[b]), Freq: 0.7},
+		{ID: "b", Chromosome: "chr2", Position: 2500, Ref: string(b), Alt: string(next[next[b]]), Freq: 0.6},
+	}
+	var counts []int64
+	for _, workers := range []int{1, 8} {
+		c := refConfig(t, ref)
+		c.ReferenceRegion = "chr2:2001-4000"
+		c.VariantsPath = writeVCF(t, vs)
+		c.TotalBatches, c.ReadsPerBatch = 0, 300
+		c.TotalBases = 300 * 2 * 100 * 4.5 // cuts batch 5
+		c.Workers = workers
+		tree, e := runTree(t, c)
+		rows := 0
+		for name, data := range tree {
+			if strings.HasSuffix(name, ".variants.tsv") {
+				for _, a := range parsePlanted(t, data) {
+					if a.pos == 2500 && a.isAlt {
+						rows++
+					}
+				}
+			}
+		}
+		if got := e.UnmetVariantDraws(); got != int64(rows) || rows < 100 {
+			t.Errorf("%d workers: %d unmet draws, %d fragments carry the site", workers, got, rows)
+		}
+		counts = append(counts, e.UnmetVariantDraws())
+	}
+	if counts[0] != counts[1] {
+		t.Errorf("unmet draws %v differ between 1 and 8 workers", counts)
 	}
 }

@@ -617,7 +617,8 @@ func TestLoadVariantsVCF_NonSequenceAlleles(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	vs, skipped, err := loadVariantsVCF(path)
+	vs, st, err := loadVariantsVCF(path, "")
+	skipped := st.skipped
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -147,9 +147,10 @@ func TestInjectAtPosition_MultipleIndelsInOneRead(t *testing.T) {
 	}
 }
 
-// Overlapping variants: the rightmost is applied, the overlapping one to its
-// left is skipped and counted, and the read is unharmed.
-func TestInjectAtPosition_OverlapSkippedAndCounted(t *testing.T) {
+// Overlapping variants whose AFs sum to more than 1: the leftmost is drawn
+// first and applied, the one it covers is not drawn and the draw is
+// counted, and the read is unharmed.
+func TestInjectAtPosition_OverlapUnmetAndCounted(t *testing.T) {
 	seq := []byte(strings.Repeat("A", 40))
 	variants := []VariantRecord{ // sorted by descending position
 		{Chromosome: "chr1", Position: 21, Ref: "AAAA", Alt: "GGGG", Freq: 1},
@@ -158,9 +159,9 @@ func TestInjectAtPosition_OverlapSkippedAndCounted(t *testing.T) {
 	}
 	got, q, skipped := injectAtPosition(testRand(), seq, make([]byte, 40), 0, variants)
 	if skipped != 1 {
-		t.Errorf("skipped = %d, want 1", skipped)
+		t.Errorf("unmet = %d, want 1", skipped)
 	}
-	want := strings.Repeat("A", 4) + "T" + strings.Repeat("A", 15) + "GGGG" + strings.Repeat("A", 16)
+	want := strings.Repeat("A", 4) + "T" + strings.Repeat("A", 13) + "C" + strings.Repeat("A", 19)
 	if string(got) != want || len(q) != len(got) {
 		t.Errorf("got %q, want %q", got, want)
 	}

@@ -200,6 +200,11 @@ type readPipeline struct {
 	variants *bufio.Writer
 	// draws is the scratch space of positioned-variant allele draws.
 	draws siteDraws
+	// unmet counts the stream's unmet variant draws (see
+	// countUnmetDraws). The caller adds them to the run's count for output
+	// it keeps: once per fragment, not for read 2's file, which regenerates
+	// read 1's fragments, nor for units discarded or cut.
+	unmet int
 
 	pending []seqread.Record // the mates of the read being written
 }
@@ -216,6 +221,7 @@ type FragmentSampler func(r *rand.Rand, n int) (chrom string, start int64, minus
 func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline, error) {
 	p := &readPipeline{e: e, observer: obs, sampleID: opts.SampleID, region: opts.RefRegion, maxPhred: e.maxPhred(),
 		fixedLength: e.fixedLengthReads(), legacy: !e.binnedQualities(), fragments: e.fragments, tags: e.readTags()}
+	p.draws.genotyped = e.config.VariantsSample != "" // planting a sample's genotypes (#42)
 	var err error
 	if p.sampleLength, err = e.lengthSampler(); err != nil {
 		return nil, err
@@ -557,7 +563,6 @@ func (p *readPipeline) placeSingle(rec *seqread.Record, n int, edits []illumina.
 // variants and kept aligned with the bases (the legacy order). Without
 // qualFn the returned qualities are nil.
 func (p *readPipeline) bases(r *rand.Rand, length int, start int64, trim bool, qualFn func(n int) []byte) ([]byte, []byte, error) {
-	e := p.e
 	n := length
 	var local []VariantRecord // positioned variants that can touch this read
 	if p.positioned != nil {
@@ -594,9 +599,7 @@ func (p *readPipeline) bases(r *rand.Rand, length int, start int64, trim bool, q
 	case len(local) > 0:
 		var unmet int
 		seq, qual, unmet = injectAtPositionLog(r, seq, qual, start, local, p.planted, &p.draws)
-		if unmet > 0 {
-			e.countUnmetDraws(unmet)
-		}
+		p.unmet += unmet
 	case len(p.blind) > 0:
 		seq, qual = injectVariantsLog(r, seq, qual, p.blind, p.planted)
 	}
@@ -744,6 +747,9 @@ func injectAtPositionLog(r *rand.Rand, seq, qual []byte, readStart int64, varian
 		d = &siteDraws{}
 	}
 	unmet := d.draw(r, readStart, int64(len(seq)), variants)
+	if d.genotyped && log != nil {
+		log.hap = d.hap + 1
+	}
 	for _, a := range d.refs {
 		seq, qual = seqread.Splice(seq, qual, int(a.off), len(a.v.Ref), []byte(a.v.Ref))
 		log.add(a.v, false, int(a.off), len(a.v.Ref))
@@ -1102,6 +1108,7 @@ type unitResult struct {
 	files   []unitFile
 	truth   *unitFile // the truth table (reference mode); nil for none
 	vtab    *unitFile // the variants table (variants_path); nil for none
+	unmet   int       // unmet variant draws of the unit's fragments
 	pairs   []int64   // total bases of each read (pair)
 	part    string    // sequencing-summary part file; "" for none
 	elapsed time.Duration
@@ -1129,6 +1136,9 @@ func (e *Engine) generateUnit(unit, reads int, abort *atomic.Bool) unitResult {
 		}
 		if i == 0 && e.variantsInput != nil {
 			job.variants = variantsPath(job.path)
+		}
+		if i == 0 {
+			job.unmet = &res.unmet
 		}
 		final, err := e.generateFASTQFile(job)
 		if err == nil && job.truth != "" {
@@ -1309,6 +1319,7 @@ func (e *Engine) runFlowCell(fc *Engine, k int, rel string, dest destination, m 
 
 // commitUnit commits a unit's files and summary rows and records them.
 func (e *Engine) commitUnit(fc *Engine, r unitResult, k int, rel string, dest destination, summary *summaryMerger, m *manifest.Manifest, entry *manifest.FlowCell) error {
+	fc.countUnmetDraws(r.unmet)
 	for _, f := range r.files {
 		relPath := joinRel(rel, filepath.Base(f.path))
 		final, key, err := dest.commit(f.path, relPath, fc.objectTags(f.bytes, r.elapsed))

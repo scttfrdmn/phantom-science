@@ -63,6 +63,13 @@ File output also writes a <name>.variants.tsv per batch (read name, CHROM, POS, 
 ALT, the allele the read or fragment carries, its offset), listed in the manifest with
 role "truth"; the manifest records the VCF by name, size and sha256, and "verify
 --manifest" needs the same VCF (--variants) to regenerate the run.
+--variants-sample NAME (variants_sample) plants the phased genotype of one VCF sample
+instead of drawing variants at their AF: each read (paired-end: each fragment) comes from
+haplotype 1 or 2 with probability 1/2 and carries that haplotype's alleles (GT "0|1": ALT
+on haplotype 2 only; "1|1": always ALT). Only the ALTs the sample carries are kept, and an
+unphased heterozygous genotype ("0/1") is an error. The variants table gains the genotype
+and the haplotype. For a diploid genome at depth D, --total-bases is D × the haploid
+reference length, as without it.
 --sample-id appends RG:Z:<id> to every read header; bwa mem -C copies this into the SAM RG tag.
 
 --seed makes a run reproducible: the same seed and config give byte-identical output.
@@ -97,6 +104,7 @@ func init() {
 	f.String("sample-id", "", "Sample ID; appends RG:Z:<id> to each read header (use with BWA -C)")
 	f.String("region", "", "With --reference: sample reads only from chr:start-end (1-based, inclusive) or a whole contig. Without: place reads in chr:start-end for positioned variants (variants_region)")
 	f.String("reference", "", "Sample reads from this uncompressed reference FASTA (reference_path)")
+	f.String("variants-sample", "", "Plant this VCF sample's phased genotype from --variants (variants_sample): each read or fragment comes from one of its two haplotypes")
 	f.Bool("strict-ref", false, "Fail when a --variants REF does not match the --reference, or a REF or ALT is not a sequence (symbolic, breakend, *) (default: skip and warn)")
 	// --config here shadows the persistent root flag so it shows in the subcommand help.
 	f.String("config", "", "Sequencer configuration file path")
@@ -304,6 +312,9 @@ func applyGenerateFlags(cmd *cobra.Command, config *types.SequencerConfig) error
 	}
 	if set("strict-ref") {
 		config.StrictRef, _ = flags.GetBool("strict-ref")
+	}
+	if set("variants-sample") {
+		config.VariantsSample, _ = flags.GetString("variants-sample")
 	}
 	return nil
 }
