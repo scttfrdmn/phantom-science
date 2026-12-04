@@ -85,7 +85,23 @@ on `main` but not in a tagged release yet.
   the library, so it is off when no profile is named, and
   `illumina.gc_bias: none` (`--illumina-gc-bias none`) turns it off for a
   named one. A fragment the bias does not keep is redrawn at the same
-  insert size; this costs up to 7 % more CPU (DRR394916). It is
+  insert size; this costs up to 7 % more CPU (DRR394916). Adapter
+  read-through and read-2 failures (since 0.17.0): with a single-run
+  profile named, 0.17 % (DRR276626) to 2.1 % (ERR15600747) of pairs have
+  an insert shorter than the read, and each mate reads on through the
+  adapter, index and flow-cell primer into poly-G, with that run's
+  read-through sequence and calls; 0.13–0.28 % of pairs have a read 2 that
+  failed, mostly G. Generated reads have their run's share of both (within
+  sampling error, `scripts/acceptance/illumina_readthrough.sh`) and its
+  read-through qualities by mate (within 0.01), and 54–69 % of its reads 2
+  ending in 20 or more G (none without). The pair classifier against the
+  run falls by 0.006–0.016. Other poly-G tails, adapter dimers and read 1
+  of a failed read 2 are not modelled. The short inserts are part of the
+  profile's insert sizes, so a set `insert_size` turns the read-through
+  off; `illumina.read_through: none` and `illumina.read2_failures: none`
+  (`--illumina-read-through`, `--illumina-read2-failures`) turn them off
+  for a named profile, and `novaseq6000-pooled` has neither (its runs'
+  adapters differ). It is
   not validated beyond 151 cycles
   or for other instruments (MiSeq writes unbinned qualities; NovaSeq X uses other
   values). The model takes any run's binned values (since 0.17.0), but HiSeq X

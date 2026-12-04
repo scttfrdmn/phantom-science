@@ -1,0 +1,14 @@
+key	value
+pairs	200000
+read_length	150
+learned_from	4295
+start_read1	CTGTCTCTTGATCACA
+start_read2	CTGTCTCTTGATCACA
+short_pairs	4118
+short_fraction	0.02059
+max_insert_detected	144
+g_tail20_read1	0.00202
+g_tail20_read2	0.004135
+read2_failures	567
+read2_failure_fraction	0.002835
+quality_values	2,11,25,37

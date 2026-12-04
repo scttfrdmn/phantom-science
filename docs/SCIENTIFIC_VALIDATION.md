@@ -289,6 +289,48 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
     the six runs and 0.243–0.254 in reads generated from hg38, with or
     without the bias (`read_cpg.tsv`). The fragment GC bias does not move
     it, so CpG enrichment stays open in #36.
+- **Adapter read-through and read-2 failures (#36).** Poly-G in read 2
+  comes mostly from two sources, measured without alignment
+  (`scripts/acceptance/illumina_readthrough.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/readthrough/`):
+  - Short inserts. When the insert F is shorter than the read, each mate
+    reads it, then the adapter, index and flow-cell primer, then dark
+    cycles, which two-colour chemistry calls G. Each run's read-through
+    start is learned from pairs whose mates overlap (TruSeq
+    `AGATCGGAAGAGCACA` in five runs, Agilent SureSelect QXT
+    `CTGTCTCTTGATCACA` in ERR15600747). A pair is short when both mates
+    continue with it after the same F bases (at most k/5 mismatches over
+    k = min(16, L − F)) and read 1's first F bases are read 2's last F
+    reverse complemented (at most max(1, F/10) mismatches). Inserts up to
+    L − 6 are detected. Tandem repeats also make mates overlap, but have
+    no common continuation, so the most common one is the adapter's. Short
+    pairs are 0.17 % (DRR276626), 0.29 % (DRR394916) and 2.1 %
+    (ERR15600747) of pairs.
+  - Failed reads 2: a read 2 that is not short and is 80 % or more G,
+    0.13–0.28 % of the profile runs' pairs.
+  - Model: the short inserts are smoothed by a Gaussian kernel (bandwidth
+    by leave-one-out likelihood), and the inserts too long to detect take
+    the mean density of the last ten detected ones. The read-through bases
+    are the short pairs' consensus. Each offset after the insert has a
+    joint table of quality and agreement with the consensus, pooled where
+    fewer than 30 pairs cover it. Reads differ in how noisy their
+    read-through is (91 % of ERR15600747's short reads with room for it end
+    in 20 or more G, a few are noisy throughout), so a read draws one of two
+    Poisson noise classes, fitted by EM, that scale its chance of
+    differing while keeping each quality's share. A failed read 2 is drawn
+    from the per-cycle table of the run's failed reads 2 (base × quality,
+    smoothed over 5 cycles), with noise classes on its calls other than G.
+  - Closed loop: generated reads have their run's shares of short pairs
+    and failed reads 2 (two-sample z below 3), and each quality's share of
+    read-through calls within 0.01. They reproduce 54–69 % of the run's
+    reads 2 ending in 20 or more G and 23–56 % of its reads 1, against
+    none without the features. Against its own run, the pair classifier
+    falls by 0.006–0.016 and the read-2 quality classifier by 0.007–0.014.
+  - Not modelled: poly-G tails of neither kind (0.03–0.1 % of reads, some
+    of them a recurring contaminant-like sequence), read 1 tails in about
+    15 % of pairs with a failed read 2, and adapter dimers (0.5 % of
+    SRR30646135's pairs). The insert bases of a short pair get the mate's
+    qualities and substitution errors, but no indel errors.
 - **Qualities now depend on the read's bases (#35)**, which brought the
   quality classifier from 0.586 to 0.524. Real NovaSeq qualities depend on
   the base's context more than on the base itself (R1 P(Q25) 0.047 after TT,

@@ -254,6 +254,10 @@ const (
 	// IlluminaSpec.GCBias.
 	IlluminaGCBiasProfile = "profile"
 	IlluminaGCBiasNone    = "none"
+	// IlluminaReadThroughProfile and IlluminaReadThroughNone are the values
+	// of IlluminaSpec.ReadThrough and Read2Failures.
+	IlluminaReadThroughProfile = "profile"
+	IlluminaReadThroughNone    = "none"
 	// The default insert size is lognormal with the mean and SD measured on
 	// proper pairs of NovaSeq 6000 run DRR276626 aligned to GRCh38 (454.5 ±
 	// 99.8, right-skewed; scripts/acceptance/illumina_calibrate.sh), the
@@ -314,6 +318,22 @@ type IlluminaSpec struct {
 	// the library. Single-end reads and reads without a reference are not
 	// biased. It needs quality_model binned.
 	GCBias string `json:"gc_bias,omitempty" yaml:"gc_bias,omitempty"`
+	// ReadThrough is the adapter read-through of paired-end reads (#36):
+	// "profile", the profile run's share of pairs whose insert is shorter
+	// than the read, their inserts and each mate's read-through (adapter,
+	// index, flow-cell primer, then G), or "none", no insert shorter than
+	// the read. Empty means "profile" when the profile's insert sizes are
+	// used (Profile set, InsertSize not) and "none" otherwise: the short
+	// inserts are part of the profile's insert-size distribution, which a
+	// set InsertSize replaces. novaseq6000-pooled has none. It needs
+	// quality_model binned.
+	ReadThrough string `json:"read_through,omitempty" yaml:"read_through,omitempty"`
+	// Read2Failures are paired-end pairs whose read 2 gives no signal of
+	// its own and is mostly G calls (#36): "profile", the profile run's
+	// share of them and their calls by cycle, or "none". Empty means
+	// "profile" when Profile is set and "none" when it is not, the rule of
+	// GCBias; novaseq6000-pooled has none. It needs quality_model binned.
+	Read2Failures string `json:"read2_failures,omitempty" yaml:"read2_failures,omitempty"`
 }
 
 // InsertSizeSpec is the fragment (insert) length distribution of paired-end
@@ -381,6 +401,24 @@ func (s IlluminaSpec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown illumina gc_bias %q: want profile or none", s.GCBias)
+	}
+	switch s.ReadThrough {
+	case "", IlluminaReadThroughNone:
+	case IlluminaReadThroughProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina read_through profile needs quality_model binned, not %s", s.QualityModel)
+		}
+	default:
+		return fmt.Errorf("unknown illumina read_through %q: want profile or none", s.ReadThrough)
+	}
+	switch s.Read2Failures {
+	case "", IlluminaReadThroughNone:
+	case IlluminaReadThroughProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina read2_failures profile needs quality_model binned, not %s", s.QualityModel)
+		}
+	default:
+		return fmt.Errorf("unknown illumina read2_failures %q: want profile or none", s.Read2Failures)
 	}
 	is := s.InsertSize
 	switch is.Dist {

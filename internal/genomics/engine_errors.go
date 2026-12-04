@@ -45,7 +45,12 @@ package genomics
 //     (the fragment) with the errors and keeps its length, and the
 //     qualities at the errors are redrawn from the measured ones. Errors
 //     "substitutions" leaves out the indels. The binned model replaces
-//     HMM qualities.
+//     HMM qualities. Paired-end reads of a profile's run also get its
+//     adapter read-through and read-2 failures (#36; readThrough,
+//     read2Failure): a short pair's mates read the insert with the
+//     qualities and substitution errors above (no indels), then the
+//     read-through with calls drawn from the profile's tables; a failed
+//     read 2 is drawn whole from the profile's failed reads.
 //   - Illumina, quality_model "linear": the earlier model,
 //     BaseQuality − i·QualityDecay clamped to [2, 41], which draws nothing;
 //     errors default to "none". Single-end linear output is byte-identical
@@ -149,6 +154,43 @@ func (e *Engine) gcBias() (*illumina.GCBias, error) {
 		return nil, err
 	}
 	return &prof.GCBias, nil
+}
+
+// readThrough returns the adapter read-through of paired-end reads (#36),
+// or nil: with binned qualities, illumina.read_through "profile", or empty
+// when the profile's insert sizes are used (illumina.profile set and
+// illumina.insert_size not), gives the profile's (the default profile's
+// when none is set); "none", or empty otherwise, none. Its short inserts
+// are part of the profile's insert-size distribution, which a set
+// insert_size replaces.
+func (e *Engine) readThrough() (*illumina.ReadThrough, error) {
+	il := e.config.Illumina
+	if !e.config.PairedEnd || !e.binnedQualities() || il.ReadThrough == types.IlluminaReadThroughNone ||
+		(il.ReadThrough == "" && (il.Profile == "" || il.InsertSize != (types.InsertSizeSpec{}))) {
+		return nil, nil
+	}
+	prof, err := e.illuminaProfile()
+	if err != nil || !prof.ReadThrough.Enabled() {
+		return nil, err
+	}
+	return &prof.ReadThrough, nil
+}
+
+// read2Failure returns the read-2 failures of paired-end reads (#36), or
+// nil: with binned qualities, illumina.read2_failures "profile", or empty
+// with illumina.profile set, gives the profile's; "none", or empty without
+// a profile, none.
+func (e *Engine) read2Failure() (*illumina.Read2Failure, error) {
+	il := e.config.Illumina
+	if !e.config.PairedEnd || !e.binnedQualities() ||
+		il.Read2Failures == types.IlluminaReadThroughNone || (il.Read2Failures == "" && il.Profile == "") {
+		return nil, nil
+	}
+	prof, err := e.illuminaProfile()
+	if err != nil || !prof.Read2Failure.Enabled() {
+		return nil, err
+	}
+	return &prof.Read2Failure, nil
 }
 
 // binnedQualities reports whether reads get Illumina binned qualities.

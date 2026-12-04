@@ -1,0 +1,13 @@
+set	study	center	library_protocol	nominal_insert	read_length	pairs	md5_r1	md5_r2
+DRR276626	PRJDB11215	SAGA_U		626	151	200000	e74f844a2a16d15b10496df2f99b62c2	e2e45360457951787657ecb23c69d9b3
+DRR394916	PRJDB13883	NCCHD	TruSeq DNA PCR Free Kit	567	151	200000	c7676887d9c4de2b4a37736318084451	4df7119fc82eb558af41a8e76c63af77
+ERR15600747	PRJEB97783	European Bioinformatics Institute;SOTON	Peripheral blood mononuclear cell samples via venipuncture Qiagne DNeasy column extraction Agilent SureSelect QXT whole genome library preparation kit		150	200000	7992b99621cde9121271dc1e2ad43db5	89d645ed8d00d83b5967baf45830af5c
+DRR260182	PRJDB10898	NCCRI	TruSeq Nano DNA Library Prep Kit	292	150	200000	d35c7df4a75d810b63b0885f1d5eb9c7	321f20bfd1e6639091cbfcc7f14977b3
+SRR30646135	PRJNA200694	SUB14721553			151	200000	674edb2da5615854d80b2f8ad36e11b4	8f973726f7969019a89223425fc6f537
+ERR12737258	PRJEB73282	MRC Weatherall Institute of Molecular Medicine Clinical Genetics Group;MRC WIMM CGG			150	200000	90c512b51ca2c13f4518119838babe9d	8f2530ce709a611f77c4e8b51ff9c72b
+nobias-novaseq6000-drr394916			generated, novaseq6000-drr394916, read_through and read2_failures none (seed 1)		151	200000	30cefdf7e304e1f8ae33245311b4750c	16777f2111aefe72c93f23113779cf6f
+generated-novaseq6000-drr394916			generated, novaseq6000-drr394916, read_through and read2_failures profile (seed 1)		151	200000	7c4e33ec296d02b714cb5e82aa3f8b0c	830095fd127f8ffdacd188187aa8c213
+nobias-novaseq6000-drr276626			generated, novaseq6000-drr276626, read_through and read2_failures none (seed 1)		151	200000	d37d081cb5a5114c12c54b7e2218f1b1	82c3d088e873ff90d00cd93df1698350
+generated-novaseq6000-drr276626			generated, novaseq6000-drr276626, read_through and read2_failures profile (seed 1)		151	200000	a50331b8495331de56d661e8629868b8	67b0fc21d1e4e3d7cc5c3fefdc1d5749
+nobias-novaseq6000-err15600747			generated, novaseq6000-err15600747, read_through and read2_failures none (seed 1)		150	200000	6b984db1afd6f9a63880ed85c1e4ce09	ad37d52680bb3a5a399a87875127d267
+generated-novaseq6000-err15600747			generated, novaseq6000-err15600747, read_through and read2_failures profile (seed 1)		150	200000	9f913c18f05f8b4227f71e428f38a673	f7d8e7864e6f64c96fc2149daf6dbd4e

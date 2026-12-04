@@ -122,6 +122,8 @@ func init() {
 	f.String("illumina-errors", "", "Illumina sequencing errors: quality (default for binned: substitutions at each quality's measured rate, Q2 as N, and indel errors at the profile's measured rates; linear: substitutions at 10^(-Q/10) only), substitutions (quality without indel errors: the output of earlier releases) or none")
 	f.String("illumina-profile", "", "Illumina run profile of the binned model: "+strings.Join(illumina.ProfileNames(), ", ")+" (default "+illumina.DefaultProfile+"; set explicitly, it also brings its run's insert sizes and, with --reference, its library GC bias)")
 	f.String("illumina-gc-bias", "", "Library GC bias of paired-end fragments sampled from --reference: profile (the bias measured on the profile's run; novaseq6000-pooled has none) or none (uniform); default profile with --illumina-profile, none without")
+	f.String("illumina-read-through", "", "Adapter read-through of paired-end reads: profile (the profile run's share of inserts shorter than the read, whose mates read on into the adapter and end in G; novaseq6000-pooled has none) or none; default profile with --illumina-profile, none without")
+	f.String("illumina-read2-failures", "", "Read-2 failures of paired-end reads (read 2 mostly G calls): profile (the profile run's share; novaseq6000-pooled has none) or none; default profile with --illumina-profile, none without")
 	f.Float64("insert-size-mean", 0, "Mean paired-end insert (fragment) size in bases (default: 455, lognormal; with --illumina-profile, the profile's measured insert sizes)")
 	f.Float64("insert-size-sd", 0, "Standard deviation of the paired-end insert size (default: 100; with --illumina-profile, the profile's)")
 	f.String("compress", "", "Output compression: none (default) or gzip")
@@ -276,6 +278,12 @@ func applyGenerateFlags(cmd *cobra.Command, config *types.SequencerConfig) error
 	}
 	if set("illumina-gc-bias") {
 		config.Illumina.GCBias, _ = flags.GetString("illumina-gc-bias")
+	}
+	if set("illumina-read-through") {
+		config.Illumina.ReadThrough, _ = flags.GetString("illumina-read-through")
+	}
+	if set("illumina-read2-failures") {
+		config.Illumina.Read2Failures, _ = flags.GetString("illumina-read2-failures")
 	}
 	if set("illumina-errors") {
 		config.Illumina.Errors, _ = flags.GetString("illumina-errors")

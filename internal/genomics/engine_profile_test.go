@@ -107,9 +107,13 @@ func TestIllumina_ProfileSelection(t *testing.T) {
 }
 
 // Each profile gives its run's quality level (mean Q of each mate within
-// 0.1 of the run's, measured on 4,000 pairs of uniform bases) and, unless
-// illumina.insert_size is set, its run's insert sizes. The GC bias is off:
-// the sampler records every fragment drawn, and the bias redraws some.
+// 0.1 of the run's, measured on 4,000 pairs of uniform bases, its short
+// pairs' read-through and failed reads 2 included, as in the run) and,
+// unless illumina.insert_size is set, its run's insert sizes: the inserts
+// of at least the read length follow Profile.InsertSize, and only the
+// read-through makes shorter ones, none with insert_size set. The GC bias
+// is off: the sampler records every fragment drawn, and the bias redraws
+// some.
 func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 	for _, p := range illumina.Profiles() {
 		t.Run(p.Name, func(t *testing.T) {
@@ -139,13 +143,22 @@ func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 				}
 			}
 			var sum float64
+			long, short := 0, 0
 			for _, f := range s.frags {
+				if len(f) < c.ReadLength {
+					short++
+					continue
+				}
 				sum += float64(len(f))
+				long++
 			}
-			mean := sum / float64(len(s.frags))
-			t.Logf("insert mean %.1f, profile %v (run %.1f)", mean, p.InsertSize, p.Stats.InsertMean)
-			if math.Abs(mean-p.InsertSize.Mean) > 4*p.InsertSize.SD/math.Sqrt(float64(len(s.frags)))+1 {
+			mean := sum / float64(long)
+			t.Logf("insert mean %.1f, profile %v (run %.1f); %d short of %d", mean, p.InsertSize, p.Stats.InsertMean, short, len(s.frags))
+			if math.Abs(mean-p.InsertSize.Mean) > 4*p.InsertSize.SD/math.Sqrt(float64(long))+1 {
 				t.Errorf("insert mean %.1f, profile's %v", mean, p.InsertSize.Mean)
+			}
+			if short > 0 && !p.ReadThrough.Enabled() {
+				t.Errorf("%d inserts shorter than the read without a read-through", short)
 			}
 
 			c.Illumina.InsertSize = types.InsertSizeSpec{Mean: 300, SD: 30}
@@ -158,6 +171,9 @@ func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 			}
 			sum = 0
 			for _, f := range s2.frags {
+				if len(f) < c.ReadLength {
+					t.Fatalf("insert_size set: an insert of %d", len(f))
+				}
 				sum += float64(len(f))
 			}
 			if m := sum / float64(len(s2.frags)); math.Abs(m-300) > 3 {

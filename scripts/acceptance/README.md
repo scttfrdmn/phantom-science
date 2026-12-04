@@ -15,6 +15,7 @@ is missing.
 | `illumina_heldout.sh` | The Illumina run profiles (three single-run, one pooled) against three held-out NovaSeq 6000 runs and against real-run-vs-real-run distances | #35, #36 | Run 2026-10-25: results in `calibrate/illumina/results/heldout/` (see below) |
 | `illumina_indels.sh` | Illumina indel error rates where mates overlap (three fitted runs, their pool, three held-out runs), the fit of the indel model, and the closed loop on generated reads | #30 | Run 2026-10-25: results in `calibrate/illumina/results/indels/` (see below) |
 | `illumina_gcbias.sh` | Library GC bias: fragment GC of real pairs against reads generated without the bias, each profile's fit, the closed loop, the never-fitted runs at their own insert sizes, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/gcbias/` (see below) |
+| `illumina_readthrough.sh` | Adapter read-through of short inserts and read-2 failures: each run's share and calls, each profile's fit, the closed loop, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/readthrough/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -374,6 +375,58 @@ real runs are 0.019 to 0.077 apart.
 The bias leaves CpG where it was: CpG observed/expected is 0.258 to 0.270
 in the runs' reads and 0.243 to 0.254 in generated reads, with or without
 the bias.
+
+## illumina_readthrough.sh (#36)
+
+```sh
+scripts/acceptance/illumina_readthrough.sh hg38.primary.fa
+```
+
+Measures the short-insert pairs and failed reads 2 of the runs of `RUNS`
+(the profiles' three runs and the three never-fitted ones; the first
+200,000 pairs of each, streamed from ENA). No alignment is needed
+(`illumina_stats.py readthrough`):
+- each run's read-through start is the most common 12-mer after the
+  overlap of pairs whose mates overlap by 30 bases or more, extended to the
+  consensus of 16;
+- a pair is short when both mates continue with that start after the same
+  F bases, and read 1's first F bases are read 2's last F reverse
+  complemented; inserts up to the read length − 6 are detected;
+- a read 2 that is not short and is 80 % or more G has failed.
+
+`fit_readthrough.py fit` fits each profile of `PROFILES` to its run and
+writes `internal/genomics/illumina/profile_readthrough.go`. Then:
+- **Closed loop:** reads generated from the reference with each profile,
+  with both features off (`nobias-PROFILE`) and on (`generated-PROFILE`),
+  measured the same way (`fit_readthrough.py compare`).
+- **Classifiers:** `run_e2e_tests` on each profile against its run,
+  compared with `illumina_heldout.sh`'s committed results.
+
+Results are in `calibrate/illumina/results/readthrough/`:
+- `readthrough_fit.tsv`: each fit (share, bandwidth, start, noise classes,
+  read-2 failures), and whether it is shipped;
+- `readthrough_compare.tsv`: each set's share of short pairs (Wilson 95 %
+  interval), mean short insert, distance of its short inserts to the run's,
+  read-through calls by quality and agreement, reads ending in 20 or more
+  G and failed reads 2;
+- `classifier_own_run.tsv` and `classifiers/`;
+- `runs.tsv` (ENA metadata, md5 of the reads) and `run.tsv`;
+- per set, `readthrough_summary.tsv` and the inserts, call, read and
+  failure tables.
+
+`TestCalibration_ReadThroughIsTheFit` and
+`TestCalibration_ReadThroughClosedLoop` check the profiles against these
+tables. A run takes about 45 minutes on 14 cores once the reads are
+downloaded.
+
+| Profile (run) | Short pairs, run / generated | Failed reads 2, run / generated | Reads 2 ending in 20 G, run / generated / without |
+|---|---|---|---|
+| novaseq6000-drr394916 (DRR394916) | 0.29 % / 0.29 % | 0.26 % / 0.25 % | 0.23 % / 0.16 % / 0 |
+| novaseq6000-drr276626 (DRR276626) | 0.17 % / 0.17 % | 0.13 % / 0.13 % | 0.12 % / 0.08 % / 0 |
+| novaseq6000-err15600747 (ERR15600747, SureSelect QXT) | 2.06 % / 2.06 % | 0.28 % / 0.28 % | 0.41 % / 0.23 % / 0 |
+
+The never-fitted runs have 0.11–0.61 % short pairs and 0.005–0.38 %
+failed reads 2 (`sets/RUN/readthrough_summary.tsv`).
 
 ## transcriptome_bambu.sh (#13)
 

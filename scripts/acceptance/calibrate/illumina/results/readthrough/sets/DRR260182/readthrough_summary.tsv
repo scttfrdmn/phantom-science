@@ -1,0 +1,14 @@
+key	value
+pairs	200000
+read_length	150
+learned_from	1565
+start_read1	AGATCGGAAGAGCACA
+start_read2	AGATCGGAAGAGCGTC
+short_pairs	1213
+short_fraction	0.006065
+max_insert_detected	144
+g_tail20_read1	0.000915
+g_tail20_read2	0.00119
+read2_failures	285
+read2_failure_fraction	0.001425
+quality_values	2,11,25,37

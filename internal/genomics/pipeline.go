@@ -162,6 +162,13 @@ type readPipeline struct {
 	// gcBias keeps paired-end fragments from the FragmentSampler by their
 	// GC (#36); nil keeps every fragment.
 	gcBias *illumina.GCBias
+	// through makes the profile's share of paired-end inserts shorter than
+	// the read, whose mates read on into the adapter (#36), with the
+	// profile's quality values bins; nil makes none.
+	through *illumina.ReadThrough
+	// failure fails the profile's share of reads 2 (#36); nil fails none.
+	failure *illumina.Read2Failure
+	bins    []byte
 	// fragments, when set, supplies fragment bases (and their reference
 	// position) in place of the HMM model or uniform bases.
 	fragments FragmentSampler
@@ -261,6 +268,19 @@ func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline
 		if p.gcBias, err = e.gcBias(); err != nil {
 			return nil, err
 		}
+		if p.through, err = e.readThrough(); err != nil {
+			return nil, err
+		}
+		if p.failure, err = e.read2Failure(); err != nil {
+			return nil, err
+		}
+		if p.through != nil || p.failure != nil {
+			prof, err := e.illuminaProfile()
+			if err != nil {
+				return nil, err
+			}
+			p.bins = prof.Bins()
+		}
 	}
 	if e.ref != nil {
 		if p.region != nil {
@@ -344,6 +364,7 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 		if p.inserts != nil && p.pairClasses != nil {
 			classes = p.pairClasses(s.shared)
 		}
+		failed := p.inserts != nil && p.failure != nil && p.failure.Fails(s.shared)
 		rec.RefStart = readStart
 		p.pending = p.pending[:0]
 		var bases int
@@ -355,7 +376,11 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 					n = len(frag) // single-end: the whole read, which an indel may resize
 				}
 				var edits []illumina.Indel
-				seq, qual, edits = p.mate(r, frag, n, mate, classes[mate-1])
+				if failed && mate == 2 {
+					seq, qual = p.failure.Read(r, n, p.bins)
+				} else {
+					seq, qual, edits = p.mate(r, frag, n, mate, classes[mate-1])
+				}
 				if p.inserts == nil && len(edits) > 0 {
 					p.placeSingle(&rec, len(seq), edits)
 				}
@@ -421,11 +446,19 @@ func (p *readPipeline) start(r *rand.Rand, n int) (int64, error) {
 }
 
 // fragment draws one paired-end fragment from r (the pair's shared stream):
-// its insert size F >= length, its start in region mode, F bases with the
-// variants applied once, trimmed back to F. With a FragmentSampler the bases
-// and position come from it instead, and rec's position is set.
+// its insert size F >= length (or, with read-through, a short insert F <
+// length at the profile's rate: one r.Float64() for every pair), its start
+// in region mode, F bases with the variants applied once, trimmed back to
+// F. With a FragmentSampler the bases and position come from it instead,
+// and rec's position is set.
 func (p *readPipeline) fragment(r *rand.Rand, length int, rec *seqread.Record) ([]byte, int64, error) {
-	n := p.inserts.Sample(r, length)
+	n, short := 0, false
+	if p.through != nil {
+		n, short = p.through.ShortInsert(r, length)
+	}
+	if !short {
+		n = p.inserts.Sample(r, length)
+	}
 	if p.fragments != nil {
 		return p.sampled(r, n, rec, true, p.gcBias)
 	}
@@ -479,6 +512,10 @@ func (p *readPipeline) sampled(r *rand.Rand, n int, rec *seqread.Record, trim bo
 // reference (fixed-length reads; variable-length reads change length
 // instead). The indel errors are returned, in cycle order.
 func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) ([]byte, []byte, []illumina.Indel) {
+	if p.through != nil && p.inserts != nil && len(frag) < length {
+		seq, qual := p.throughMate(r, frag, length, mate, class)
+		return seq, qual, nil
+	}
 	var seq []byte
 	var edits []illumina.Indel
 	switch {
@@ -508,6 +545,33 @@ func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) 
 		seq, qual = p.applyErrors(r, seq, qual)
 	}
 	return seq, qual, edits
+}
+
+// throughMate returns one mate of a pair whose fragment is shorter than
+// the read (#36): the insert's bases (reverse complemented for read 2)
+// with the qualities and substitution errors of any read, then the
+// read-through calls, drawn from p.through. The read-through bases stand
+// in for the quality model's context past the insert. Short pairs get no
+// indel errors.
+func (p *readPipeline) throughMate(r *rand.Rand, frag []byte, length, mate, class int) ([]byte, []byte) {
+	f := len(frag)
+	seq := make([]byte, length)
+	if mate == 2 {
+		copy(seq, seqread.ReverseComplement(frag))
+	} else {
+		copy(seq, frag)
+	}
+	for c := f; c < length; c++ {
+		seq[c] = p.through.Base(mate, c-f)
+	}
+	qual := p.qualities(r, seq, length, mate, class)
+	if p.applyErrors != nil && f > 0 {
+		s, q := p.applyErrors(r, seq[:f:f], qual[:f:f])
+		copy(seq, s)
+		copy(qual, q)
+	}
+	p.through.Read(r, mate, f, seq, qual, p.bins)
+	return seq, qual
 }
 
 // readOn returns the template extension of a single-end read sampled from

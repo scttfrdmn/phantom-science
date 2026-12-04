@@ -58,6 +58,32 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       deletions, by mate, length, cycle block, homopolymer run and other
       repeat context, and the qualities at the errors (indel_*.tsv).
 
+  readthrough OUTDIR R1.fastq R2.fastq
+      Adapter read-through (#36): pairs whose insert F is shorter than the
+      read, so that each mate reads its F insert bases, then the adapter,
+      index and flow-cell primer, then dark cycles, which two-colour
+      chemistry calls G. A pair is short when, for the largest such F,
+      read 1 from base F and read 2 from base F both start like the run's
+      read-through (at most a fifth of up to READTHROUGH_PREFIX bases
+      differ), and read 1's first F bases are read 2's last F reverse
+      complemented (at most a tenth differ, at least one allowed). The
+      read-through starts are learned first: the most common 12 bases after
+      the insert among pairs whose mates overlap over 30 or more bases,
+      which tandem repeats also do but with no common continuation.
+      Detected: F from 0 to the read length - READTHROUGH_MIN_CHECK.
+      readthrough_summary.tsv: pairs, short pairs, adapter starts, reads
+      with 20 or more G at their end, by mate; readthrough_inserts.tsv: the
+      short pairs by F; readthrough_mate.tsv: by mate and offset after the
+      insert, the consensus base, the pairs covering the offset and their
+      calls by quality value and agreement with the consensus (a no-call
+      is counted at its value); readthrough_reads.tsv: each short pair's
+      mates' read-through cycles, calls that differ from the consensus and
+      no-calls. A pair whose read 2 is not short and has
+      READ2_FAILURE_G or more G is a read-2 failure (the cluster gave no
+      read-2 signal): readthrough_read2_failures.tsv has their calls by
+      cycle, base and quality value, readthrough_read2_failure_reads.tsv
+      each one's called bases other than G.
+
 All output is tab-separated with a header line.
 """
 
@@ -1582,6 +1608,148 @@ def gc_stats(outdir, ref_path, stream):
                ["sd_length", fmt(math.sqrt(max(lsq / n - (lsum / n) ** 2, 0)) if n else 0)]])
 
 
+# ---------------------------------------------------------------- readthrough
+
+READ2_FAILURE_G = 0.8  # share of G calls that makes a read 2 a failure
+READTHROUGH_PREFIX = 16  # read-through bases each mate is checked against
+READTHROUGH_MIN_CHECK = 6  # fewest bases checked: F up to L - 6 is detected
+READTHROUGH_LEARN = 30  # overlap a pair needs to teach the read-through
+READTHROUGH_SEED = 12  # bases of the learned read-through start
+RC_TABLE = str.maketrans("ACGTN", "TGCAN")
+
+
+def revcomp(s):
+    return s.translate(RC_TABLE)[::-1]
+
+
+def mismatches(a, b):
+    """Positions where a and b differ, neither an N (over the shorter)."""
+    return sum(1 for x, y in zip(a, b) if x != y and x != "N" and y != "N")
+
+
+def inserts_agree(s1, r2, f):
+    """Whether read 1's first f bases are the last f of r2 (read 2 reverse
+    complemented): at most a tenth differ, at least one allowed."""
+    return mismatches(s1[:f], r2[len(r2) - f:]) <= max(1, f // 10)
+
+
+def consensus_of(rows, n):
+    out = []
+    for j in range(n):
+        c = {}
+        for r in rows:
+            if len(r) > j:
+                c[r[j]] = c.get(r[j], 0) + 1
+        out.append(max(sorted(c), key=c.get) if c else "N")
+    return "".join(out)
+
+
+def g_tail(s):
+    return len(s) - len(s.rstrip("G"))
+
+
+def readthrough_stats(outdir, paths):
+    pairs = list(zip(fastq_records(paths[0]), fastq_records(paths[1])))
+    if not pairs:
+        raise SystemExit("readthrough: no reads")
+    # Learn each mate's read-through start from pairs that overlap over
+    # READTHROUGH_LEARN or more bases: tandem repeats overlap too, but
+    # their continuations differ, so the most common start is the adapter.
+    learned = ([], [])
+    for (s1, _), (s2, _) in pairs:
+        n = min(len(s1), len(s2))
+        r2 = revcomp(s2[:n])
+        for f in range(n - READTHROUGH_SEED, READTHROUGH_LEARN - 1, -1):
+            if inserts_agree(s1, r2, f):
+                learned[0].append(s1[f:])
+                learned[1].append(s2[f:])
+                break
+    starts = []
+    for m in (0, 1):
+        c = {}
+        for t in learned[m]:
+            c[t[:READTHROUGH_SEED]] = c.get(t[:READTHROUGH_SEED], 0) + 1
+        if not c:
+            raise SystemExit("readthrough: no overlapping pairs to learn the read-through from")
+        seed = max(sorted(c), key=c.get)
+        rows = [t for t in learned[m] if mismatches(t[:READTHROUGH_SEED], seed) <= 2]
+        starts.append(consensus_of(rows, READTHROUGH_PREFIX))
+    # Detect short pairs.
+    short, short_idx = [], set()
+    for i, ((s1, q1), (s2, q2)) in enumerate(pairs):
+        n = min(len(s1), len(s2))
+        r2 = revcomp(s2[:n])
+        for f in range(n - READTHROUGH_MIN_CHECK, -1, -1):
+            k = min(READTHROUGH_PREFIX, n - f)
+            if mismatches(s1[f:f + k], starts[0][:k]) > k // 5 or mismatches(s2[f:f + k], starts[1][:k]) > k // 5:
+                continue
+            if f > 0 and not inserts_agree(s1, r2, f):
+                continue
+            short.append((f, (s1, q1), (s2, q2)))
+            short_idx.add(i)
+            break
+    n_reads = len(pairs)
+    length = max(len(s1) for (s1, _), _ in pairs)
+    values = sorted({ord(ch) - 33 for (_, q1), (_, q2) in pairs for ch in set(q1 + q2)})
+    mate_rows = []
+    for m in (0, 1):
+        tails = [rec[m + 1][0][rec[0]:] for rec in short]
+        cons = consensus_of(tails, length)
+        for j in range(length):
+            counts = {(v, a): 0 for v in values for a in (True, False)}
+            covered = 0
+            for f, *mates in short:
+                seq, qual = mates[m]
+                if f + j >= len(seq):
+                    continue
+                covered += 1
+                v = ord(qual[f + j]) - 33
+                counts[(v, seq[f + j] == cons[j])] = counts.get((v, seq[f + j] == cons[j]), 0) + 1
+            mate_rows.append([m + 1, j, cons[j], covered] + [counts[(v, a)] for v in values for a in (True, False)])
+    write_tsv(os.path.join(outdir, "readthrough_mate.tsv"),
+              ["mate", "offset", "consensus", "covered"] + [f"{'agree' if a else 'differ'}_q{v}" for v in values for a in (True, False)],
+              mate_rows)
+    cons = {m: "".join(r[2] for r in mate_rows if r[0] == m + 1) for m in (0, 1)}
+    read_rows = []
+    for f, *mates in short:
+        for m in (0, 1):
+            seq = mates[m][0]
+            tail = seq[f:]
+            differ = sum(1 for j, b in enumerate(tail) if b != "N" and b != cons[m][j])
+            read_rows.append([m + 1, f, len(tail), differ, tail.count("N")])
+    write_tsv(os.path.join(outdir, "readthrough_reads.tsv"), ["mate", "insert", "cycles", "differ", "no_calls"], read_rows)
+    fail = {}
+    failures = 0
+    fail_reads = []
+    for i, pair in enumerate(pairs):
+        s2, q2 = pair[1]
+        if i in short_idx or s2.count("G") < READ2_FAILURE_G * len(s2):
+            continue
+        failures += 1
+        fail_reads.append([len(s2), len(s2) - s2.count("G") - s2.count("N")])
+        for c, (b, q) in enumerate(zip(s2, q2)):
+            key = (c, b, ord(q) - 33)
+            fail[key] = fail.get(key, 0) + 1
+    write_tsv(os.path.join(outdir, "readthrough_read2_failure_reads.tsv"), ["cycles", "not_g"], fail_reads)
+    write_tsv(os.path.join(outdir, "readthrough_read2_failures.tsv"),
+              ["cycle"] + [f"{b}_q{v}" for b in "ACGTN" for v in values],
+              [[c] + [fail.get((c, b, v), 0) for b in "ACGTN" for v in values] for c in range(length)])
+    by_f = [0] * length
+    for f, *_ in short:
+        by_f[f] += 1
+    write_tsv(os.path.join(outdir, "readthrough_inserts.tsv"), ["insert", "pairs"], [[f, c] for f, c in enumerate(by_f)])
+    tail20 = [sum(1 for pair in pairs if g_tail(pair[m][0]) >= 20) for m in (0, 1)]
+    write_tsv(os.path.join(outdir, "readthrough_summary.tsv"), ["key", "value"], [
+        ["pairs", n_reads], ["read_length", length], ["learned_from", len(learned[0])],
+        ["start_read1", starts[0]], ["start_read2", starts[1]],
+        ["short_pairs", len(short)], ["short_fraction", fmt(len(short) / n_reads)],
+        ["max_insert_detected", length - READTHROUGH_MIN_CHECK],
+        ["g_tail20_read1", fmt(tail20[0] / n_reads)], ["g_tail20_read2", fmt(tail20[1] / n_reads)],
+        ["read2_failures", failures], ["read2_failure_fraction", fmt(failures / n_reads)],
+        ["quality_values", ",".join(str(v) for v in values)],
+    ])
+
+
 def main(argv):
     if len(argv) < 3:
         raise SystemExit(__doc__)
@@ -1599,6 +1767,8 @@ def main(argv):
         gc_stats(outdir, argv[3], sys.stdin)
     elif cmd == "indels" and len(argv) == 3:
         indel_stats(outdir, sys.stdin)
+    elif cmd == "readthrough" and len(argv) == 5:
+        readthrough_stats(outdir, argv[3:5])
     elif cmd == "structure" and len(argv) in (5, 6):
         structure_stats(outdir, argv[3:5], *argv[5:])
     else:
