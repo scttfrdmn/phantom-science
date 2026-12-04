@@ -1,0 +1,8 @@
+read	features	real_vs_real_n	real_vs_real_min	real_vs_real_median	real_vs_real_max	generated_vs_own_run_n	generated_vs_own_run_min	generated_vs_own_run_median	generated_vs_own_run_max	generated_vs_other_fitted_run_n	generated_vs_other_fitted_run_min	generated_vs_other_fitted_run_median	generated_vs_other_fitted_run_max	generated_vs_heldout_run_n	generated_vs_heldout_run_min	generated_vs_heldout_run_median	generated_vs_heldout_run_max	real_run_vs_real_run_n	real_run_vs_real_run_min	real_run_vs_real_run_median	real_run_vs_real_run_max
+1	sequence	7	0.4974	0.4993	0.5001	6	0.5086	0.5113	0.5125	6	0.5085	0.5117	0.5132	16	0.5098	0.5119	0.5146	21	0.504	0.5063	0.5108
+1	quality	7	0.498	0.499	0.5019	6	0.6691	0.6856	0.7553	6	0.6698	0.6911	0.7808	16	0.6767	0.7456	0.8355	21	0.5423	0.6101	0.6973
+1	combined	7	0.4978	0.4992	0.5016	6	0.6696	0.6854	0.7559	6	0.6706	0.6911	0.7819	16	0.677	0.7457	0.834	21	0.5424	0.6076	0.6972
+2	sequence	7	0.4958	0.4987	0.5018	6	0.5093	0.513	0.5173	6	0.5108	0.5131	0.5177	16	0.5105	0.5144	0.5216	21	0.5039	0.5079	0.5122
+2	quality	7	0.4971	0.4999	0.5018	6	0.8098	0.8267	0.8606	6	0.8177	0.8317	0.8784	16	0.8361	0.8653	0.9112	21	0.5449	0.5878	0.7131
+2	combined	7	0.4975	0.5001	0.5027	6	0.8098	0.8268	0.8606	6	0.8176	0.8321	0.8783	16	0.8363	0.8652	0.9112	21	0.5456	0.5882	0.7131
+pair	pair	7	0.4968	0.5002	0.5022	6	0.8457	0.8634	0.9034	6	0.8518	0.8689	0.9227	16	0.8683	0.9064	0.9474	21	0.5724	0.6386	0.7657

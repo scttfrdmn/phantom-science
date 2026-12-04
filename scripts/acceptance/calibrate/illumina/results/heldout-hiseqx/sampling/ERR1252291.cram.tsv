@@ -1,0 +1,7 @@
+key	value
+cram	https://ftp.sra.ebi.ac.uk/vol1/run/ERR125/ERR1252291/18375_1%233.cram
+cram_md5	7470f1836b5e54c94ea578d71d25fce8
+read_group	@RG ID:1#3 PL:ILLUMINA PU:151204_HX2_18375_A_HG7LLCCXX_1#3 LB:15319776 DS:ERP006001: Deep sequencing of HGDP samples on the Illumina X10 This data is part of a pre-publication release. For information on the proper use of pre-publication data shared by the Wellcome Trust Sanger Institute (including details of any publication moratoria), please see http://www.sanger.ac.uk/datasharing/ DT:2015-12-04T00:00:00+0000 SM:ERS474161 PG:BamIndexDecoder CN:SC
+basecaller	@PG ID:SCS PN:HiSeq Control Software DS:Controlling software on instrument VN:3.3.39;@PG ID:basecalling PN:RTA PP:SCS DS:Basecalling Package VN:2.7.1;
+windows	100
+pairs_per_window	2000

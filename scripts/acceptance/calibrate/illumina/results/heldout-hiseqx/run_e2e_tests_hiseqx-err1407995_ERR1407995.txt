@@ -1,0 +1,52 @@
+E2E measurements: 1 platform(s), base seed 1, 36.6s
+Generated bases: reference /Volumes/External HD/tmp/ps-39/ref/hg38.primary.fa
+Illumina profile: hiseqx-err1407995
+
+READS (computed from the generated FASTQ)
+----------------------------------------------------------------------------------------------------
+Platform                   Reads       Bases   MeanLen  MinLen  MaxLen     N50   MeanQ     GC
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000       1000      150000     150.0     150     150     150   40.04 0.4126
+
+REAL VERSUS GENERATED (/Volumes/External HD/tmp/ps-39/heldout/reads/ERR1407995_1.fastq + /Volumes/External HD/tmp/ps-39/heldout/reads/ERR1407995_2.fastq; generated from reference /Volumes/External HD/tmp/ps-39/ref/hg38.primary.fa)
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000: 200000 real pairs (mean Q 39.88, GC 0.4099), 200000 generated (mean Q 39.93, GC 0.4094, 151 bp)
+  read 2: real mean Q 36.57, GC 0.4115; generated mean Q 36.93, GC 0.4112
+  Read Features  Classifier                Holdout       Real vs real        Holdout  Real vs generated
+  1    sequence  multinomial naive Bayes    100000   0.5001 ±  0.0063  PASS   200000   0.5125 ±  0.0045
+  1    quality   logistic regression        100000   0.5016 ±  0.0063  PASS   200000   0.6734 ±  0.0045
+  1    combined  stacked NB score + LR      100000   0.5016 ±  0.0063  PASS   200000   0.6738 ±  0.0045
+  2    sequence  multinomial naive Bayes    100000   0.4985 ±  0.0063  PASS   200000   0.5173 ±  0.0045
+  2    quality   logistic regression        100000   0.4994 ±  0.0063  PASS   200000   0.8127 ±  0.0045
+  2    combined  stacked NB score + LR      100000   0.5001 ±  0.0063  PASS   200000   0.8125 ±  0.0045
+  pair pair      logistic regression        100000   0.5009 ±  0.0063  PASS   200000   0.8575 ±  0.0045
+  Features separating real (a) from generated (b), by effect size (b−a)/SD on the training reads:
+    1    sequence  CGTT                               real    0.00062  generated    0.00070  d  +0.037
+    1    sequence  GGAA                               real    0.00484  generated    0.00509  d  +0.037
+    1    sequence  CCCC                               real    0.00339  generated    0.00310  d  -0.033
+    1    sequence  AACG                               real    0.00063  generated    0.00070  d  +0.033
+    1    sequence  AGAG                               real    0.00546  generated    0.00569  d  +0.030
+    1    quality   lowq_tail_run(Q<20)                real    0.16173  generated    0.07324  d  -0.128
+    1    quality   qual_change_frac                   real    0.20678  generated    0.22892  d  +0.106
+    1    quality   mean_qual_block_10/10              real   38.05992  generated   38.58458  d  +0.098
+    1    quality   qual_frac_Q0                       real    0.00002  generated    0.00007  d  +0.072
+    1    quality   n_frac                             real    0.00002  generated    0.00007  d  +0.072
+    2    sequence  CCCC                               real    0.00358  generated    0.00315  d  -0.049
+    2    sequence  GGGG                               real    0.00335  generated    0.00307  d  -0.037
+    2    sequence  GGCG                               real    0.00111  generated    0.00100  d  -0.033
+    2    sequence  GTCG                               real    0.00048  generated    0.00042  d  -0.032
+    2    sequence  GCCG                               real    0.00087  generated    0.00078  d  -0.032
+    2    quality   mean_qual_block_10/10              real   31.19778  generated   33.67101  d  +0.320
+    2    quality   lowq_tail_run(Q<20)                real    0.76683  generated    0.28913  d  -0.288
+    2    quality   qual_change_frac                   real    0.38683  generated    0.42799  d  +0.198
+    2    quality   mean_qual_block_9/10               real   33.74368  generated   34.68822  d  +0.129
+    2    quality   mean_qual_T                        real   36.02084  generated   36.64855  d  +0.120
+    pair pair      r2:mean_qual_block_10/10           real   31.19778  generated   33.67101  d  +0.320
+    pair pair      r2:lowq_tail_run(Q<20)             real    0.76683  generated    0.28913  d  -0.288
+    pair pair      r2:qual_change_frac                real    0.38683  generated    0.42799  d  +0.198
+    pair pair      r2:mean_qual_block_9/10            real   33.74368  generated   34.68822  d  +0.129
+    pair pair      r1:lowq_tail_run(Q<20)             real    0.16173  generated    0.07324  d  -0.128
+
+Failures: 0
+wrote /Volumes/External HD/tmp/ps-39/heldout/e2e/hiseqx-err1407995_ERR1407995/e2e_results.json
+wrote /Volumes/External HD/tmp/ps-39/heldout/e2e/hiseqx-err1407995_ERR1407995/e2e_summary.csv
