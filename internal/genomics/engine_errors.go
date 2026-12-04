@@ -239,7 +239,7 @@ func (e *Engine) indelModel() (*illumina.IndelModel, error) {
 		return nil, err
 	}
 	if e.indelParams != nil {
-		return illumina.NewIndelModel(*e.indelParams), nil
+		return illumina.NewIndelModel(*e.indelParams, prof.Bins()), nil
 	}
-	return illumina.NewIndelModel(prof.Indels), nil
+	return illumina.NewIndelModel(prof.Indels, prof.Bins()), nil
 }

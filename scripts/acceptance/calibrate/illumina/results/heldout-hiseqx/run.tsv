@@ -1,0 +1,17 @@
+key	value
+runs	ERR1289419 ERR1407995 ERR1344066 ERR1451383 ERR1252291 ERR1305579 ERR1349880
+profiles	hiseqx-pooled=ERR1289419+ERR1407995+ERR1344066 hiseqx-err1289419=ERR1289419 hiseqx-err1407995=ERR1407995 hiseqx-err1344066=ERR1344066
+pairs_per_run	200000
+instrument	HiSeq X Ten
+sampling	cram
+seed	1
+model_reads	run_e2e_tests -platforms novaseq -reference -illumina-profile P -real-fastq RUN (paired, binned model, the profile's insert sizes), 200000 pairs; generated-P against the run of P
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+go	go version go1.27.4 darwin/arm64
+commit	e23c354
+python	Python 3.15.2
+date	2026-12-04
+note	run_e2e_tests built from e23c354 with the four hiseqx profiles (fitted by illumina_calibrate.sh, SAMPLING=cram) registered and Illumina output allowed the profile's top value Q42; neither is committed, as no HiSeq X profile is accepted (#39)

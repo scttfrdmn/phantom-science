@@ -1,0 +1,19 @@
+key	value
+runs	ERR1289419:1000000 ERR1407995:1000000 ERR1344066:1000000
+heldout	
+pool	ERR1289419 ERR1407995 ERR1344066 (1000000 pairs each)
+instrument	HiSeq X Ten
+sampling	cram
+bins	0,7,11,22,27,32,37,42
+profiles	hiseqx-pooled=pooled hiseqx-err1289419=ERR1289419 hiseqx-err1407995=ERR1407995 hiseqx-err1344066=ERR1344066
+generated	 (seed 30)
+floor	 (seed 30, errors substitutions)
+recovery	 (seed 31, the model before the recovery refit)
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+go	go version go1.27.4 darwin/arm64
+commit	d508785
+python	Python 3.15.2
+date	2026-12-03

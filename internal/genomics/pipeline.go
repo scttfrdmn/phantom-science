@@ -145,7 +145,11 @@ type readPipeline struct {
 	// indels, when set, makes Illumina indel errors (#30): each read takes
 	// its bases from its template (the fragment, or the single-end read)
 	// with the errors, before its qualities are drawn.
-	indels   *illumina.IndelModel
+	indels *illumina.IndelModel
+	// heads are the profile's head cycles of read 1 and read 2
+	// (illumina.QualityParams.Head, #39), whose qualities indel errors
+	// keep.
+	heads    [2]int
 	header   func(r *rand.Rand, rec *seqread.Record) (string, string)
 	observer ReadObserver
 	maxPhred byte
@@ -224,6 +228,13 @@ func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline
 	}
 	if p.indels, err = e.indelModel(); err != nil {
 		return nil, err
+	}
+	if p.indels != nil {
+		prof, err := e.illuminaProfile()
+		if err != nil {
+			return nil, err
+		}
+		p.heads = [2]int{len(prof.Read1.Head), len(prof.Read2.Head)}
 	}
 	if p.header, err = e.headerFormatter(); err != nil {
 		return nil, err
@@ -469,7 +480,7 @@ func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) 
 	}
 	qual := p.qualities(r, seq, length, mate, class)
 	if len(edits) > 0 {
-		p.indels.Qualities(r, qual, edits)
+		p.indels.QualitiesAfter(r, qual, edits, p.heads[min(max(mate, 1), 2)-1])
 	}
 	if p.applyErrors != nil {
 		seq, qual = p.applyErrors(r, seq, qual)
@@ -654,7 +665,7 @@ func (p *readPipeline) readIndels(r *rand.Rand, tmpl []byte) ([]byte, []byte, er
 	seq, edits := p.indels.Read(r, tmpl, n, more)
 	qual := p.qualities(r, seq, len(seq), 1, -1)
 	if len(edits) > 0 {
-		p.indels.Qualities(r, qual, edits)
+		p.indels.QualitiesAfter(r, qual, edits, p.heads[0])
 		p.planted.remap(func(off, _ int) (int, bool) {
 			x := illumina.ReadOffset(off, edits)
 			return x, x < len(seq)

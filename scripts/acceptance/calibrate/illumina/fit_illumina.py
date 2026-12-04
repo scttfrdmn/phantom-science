@@ -1,6 +1,8 @@
 """Fit the phantom-science Illumina model to the tables of illumina_stats.py (#27).
 
-Run with `python3 -I fit_illumina.py RESULTS_DIR [GO_FILE]`; writes
+Run with `python3 -I fit_illumina.py RESULTS_DIR [GO_FILE]`
+(`fit_illumina.py --bins RESULTS_DIR` prints the run's bins, comma-separated,
+for illumina_stats.py structure); writes
 RESULTS_DIR/fit.tsv (parameter, mate, index, value) and, with GO_FILE, the
 parameters as Go source: the run's Profile
 (internal/genomics/illumina/profile_<accession>.go), described by
@@ -12,40 +14,50 @@ reads.
 
 Model (see the package documentation of internal/genomics/illumina):
 
-* Per-cycle fraction of each low bin (Q11, Q25), l_b(c), is piecewise linear
-  in the cycle between fixed knots (least squares over cycles 1..L-1 of the
+* The bins (#39) are the quality values the run writes, measured
+  (run_bins): the no-call value is the quality of the run's N calls (Q2 on
+  NovaSeq 6000, Q0 in HGDP's HiSeq X CRAMs; a run without N calls takes
+  profile.tsv's nocall, else Q2), the top bin is the highest value, and the
+  values between them are the lower bins (NovaSeq 6000: Q11 and Q25).
+  The model fits the lower bins; the top bin takes the rest.
+* Per-cycle fraction of each lower bin, l_b(c), is piecewise linear in the
+  cycle between fixed knots (least squares over cycles 1..L-1 of the
   measured reads), extended linearly past the last knot; the final cycle of
   a read gets its own factor (the measured final-cycle fraction over the
   curve's value there).
 * Reads differ in quality: each read draws a class k (weight w_k) that
-  multiplies the low-bin fractions by m_kb. The classes are fitted by EM to
-  the per-read counts of Q11 and Q25 bases, treating them as independent
+  multiplies the lower-bin fractions by m_kb. The classes are fitted by EM
+  to the per-read counts of the lower bins, treating them as independent
   Poisson counts given the class (mean m_kb * sum_c l_b(c)); EM keeps
   sum_k w_k m_kb = 1, so the class mixture has the per-cycle fractions l_b(c).
   Given its class, a read's bins are drawn independently per cycle (the
   measured autocorrelation of low-quality calls is flat in the lag, so it
-  comes from the read, not from neighbouring cycles).
-* Sequence context (#35): within the reads of class k, P(Q11) and P(Q25) at
-  a cycle are multiplied by F_kb(x), x the 4-base context (called bases two
-  before, one before, at and one after the cycle). F is the context's calls
-  over their number expected from the read's own counts and the per-cycle
-  fractions (context_classes.tsv), shrunk towards the 3-base and 1-base
-  contexts (CONTEXT_PRIOR) and normalised to average 1 over the sample's
-  context frequencies. Without RESULTS_DIR/context_classes.tsv only the
-  classes are fitted (the first pass of illumina_calibrate.sh).
+  comes from the read, not from neighbouring cycles), with a stickiness per
+  lower bin fitted to the measured P(b at c+1 | b at c).
+* Sequence context (#35): within the reads of class k, the probability of
+  each lower bin at a cycle is multiplied by F_kb(x), x the 4-base context
+  (called bases two before, one before, at and one after the cycle). F is
+  the context's calls over their number expected from the read's own counts
+  and the per-cycle fractions (context_classes.tsv), shrunk towards the
+  3-base and 1-base contexts (CONTEXT_PRIOR) and normalised to average 1
+  over the sample's context frequencies. Without
+  RESULTS_DIR/context_classes.tsv only the classes are fitted (the first
+  pass of illumina_calibrate.sh).
 * Mate coupling (#35): the two reads of a pair draw their classes together,
   (k1, k2) with weight W[k1][k2]. W is the EM fit of illumina_stats.py
-  pairs (pair_classes.tsv, the pairs' four counts with the per-mate class
-  levels fixed), raked (iterative proportional fitting) so that its
+  pairs (pair_classes.tsv, the pairs' lower-bin counts with the per-mate
+  class levels fixed), raked (iterative proportional fitting) so that its
   margins are the per-mate weights exactly: each mate's reads keep their
   class mixture. Without pair_classes.tsv the mates are independent.
 * Substitution rate per bin and cycle: the mismatch rate against hg38 minus
-  the rate of sample variants. The variant rate is the Q37 mismatch rate
-  minus the Q37 error rate measured where mates overlap (a mismatch in one
-  mate only). Q37 has one rate (its mismatch rate does not change with
-  cycle); Q11 and Q25 follow e(c) = A + B exp(-(c-1)/tau), fitted by
+  the rate of sample variants. The variant rate is the top bin's mismatch
+  rate minus its error rate measured where mates overlap (a mismatch in one
+  mate only). The top bin has one rate (its mismatch rate does not change
+  with cycle); each lower bin follows e(c) = A + B exp(-(c-1)/tau), fitted by
   weighted least squares with tau on a grid (TAUS; a negative tau is a
-  convex rise, A then the asymptote towards early cycles).
+  convex rise, A then the asymptote towards early cycles). The spectrum
+  and base factors come from the lower bins whose mismatches are nearly all
+  sequencing errors (SPECTRUM_ERRORS, NovaSeq 6000's Q11).
 """
 
 import math
@@ -53,15 +65,56 @@ import os
 import sys
 
 KNOTS = [1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150]
-LOW = (11, 25)
 CLASSES = 6
-MAX_LOW = 0.98  # cap on P(Q11) + P(Q25) of a class at a cycle (illumina.maxLow)
+MAX_LOW = 0.98  # cap on the summed lower-bin probability of a class at a cycle (illumina.maxLow)
+NOCALL = 2  # the no-call value of a run without N calls (bcl2fastq's Q2) unless profile.tsv has nocall
+# The substitution spectrum and base factors come from the lower bins whose
+# mismatch rate is at least SPECTRUM_ERRORS times the sample's variant rate
+# (so at least 95 % of their mismatches are sequencing errors).
+SPECTRUM_ERRORS = 20
 
 
 def read_tsv(path):
     with open(path, encoding="ascii") as f:
         head = f.readline().rstrip("\n").split("\t")
         return [dict(zip(head, l.rstrip("\n").split("\t"))) for l in f]
+
+
+def run_bins(d):
+    """The run's bins, measured (#39): (no-call value, lower bins, top bin).
+
+    The values are those of cycle_quals.tsv's columns that have bases; the
+    no-call value is the quality of the run's N calls (n_calls.tsv), which
+    must be one value, the lowest, given to no called base; without N calls
+    it is profile.tsv's nocall, else NOCALL."""
+    cyc = read_tsv(os.path.join(d, "cycle_quals.tsv"))
+    used = {}
+    for r in cyc:
+        for k, v in r.items():
+            if k.startswith("Q") and int(v):
+                used[int(k[1:])] = used.get(int(k[1:]), 0) + int(v)
+    ncq = {}
+    path = os.path.join(d, "n_calls.tsv")
+    if os.path.exists(path):
+        for r in read_tsv(path):
+            ncq[int(r["phred"])] = ncq.get(int(r["phred"]), 0) + int(r["count"])
+    if len(ncq) > 1:
+        raise SystemExit(f"{d}: N calls have qualities {sorted(ncq)}; a binned profile needs one no-call value")
+    if ncq:
+        nocall = next(iter(ncq))
+        if nocall != min(used) or used[nocall] != ncq[nocall]:
+            raise SystemExit(f"{d}: the no-call quality Q{nocall} is not only on N calls (or not the lowest value)")
+    else:
+        prof = os.path.join(d, "profile.tsv")
+        info = {r["key"]: r["value"] for r in read_tsv(prof)} if os.path.exists(prof) else {}
+        nocall = int(info.get("nocall", NOCALL))
+        if used and nocall >= min(used):
+            raise SystemExit(f"{d}: no N calls, and the no-call value Q{nocall} is not below the measured values")
+    top = max(used)
+    lower = sorted(q for q in used if q not in (nocall, top))
+    if not lower:
+        raise SystemExit(f"{d}: quality values {sorted(used)}: no bin between the no-call value and the top bin")
+    return nocall, lower, top
 
 
 def solve(a, b):
@@ -111,79 +164,123 @@ def fit_curve(cycles, fracs, weights):
                 atb[i] += w * h[i] * y
                 for j in range(n):
                     ata[i][j] += w * h[i] * h[j]
-    return solve(ata, atb)
+    # Knots no cycle reaches (those before the first cycle after a head,
+    # #39) take the value of the first knot that one reaches; the model
+    # draws the head's cycles from their own distributions.
+    first = next(i for i in range(n) if ata[i][i])
+    if first == 0:
+        return solve(ata, atb)
+    vals = solve([row[first:] for row in ata[first:]], atb[first:])
+    return [vals[0]] * first + vals
 
 
-def pois_logpmf(k, lam):
-    return k * math.log(lam) - lam - math.lgamma(k + 1)
+M_FLOOR = 1e-300  # the least class multiplier of a bin (em)
 
 
-def em(rows, lam, k_classes, iters=400):
-    """Poisson-mixture EM over rows of (counts tuple, reads)."""
+def em(rows, lam, k_classes, iters=400, top=None):
+    """Poisson-mixture EM over rows of (counts tuple, reads).
+
+    log P(counts | k) = sum_b x_b log(m_kb lam_b) - m_kb lam_b - log x_b!;
+    the last term is the same for every class, so the posteriors leave it
+    out and the log-likelihood adds it once per row.
+
+    The multipliers start on a log grid of overall quality from 0.2 to 20
+    times the mean. Where reads are mostly lower bins (HiSeq X read 2 has
+    about 60 lower-bin calls in 151) no read holds 20 times the mean, and
+    the top class gets no read at double precision; the fit then starts
+    again with the grid topped at the largest multiplier a read has (top).
+    A class none of whose reads has a call in a bin at double precision (a
+    rare bin, as HiSeq X's Q7, in the best class) keeps the multiplier
+    M_FLOOR there, not 0, so that its log stays finite. The runs whose
+    classes all get reads from the first grid and calls in every bin fit as
+    before."""
     tot = sum(n for _, n in rows)
+    nb = len(lam)
     # initialise multipliers on a log grid of overall quality
     w = [1.0 / k_classes] * k_classes
-    m = [[0.2 * 100 ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
+    if top is None:
+        m = [[0.2 * 100 ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
+    else:
+        m = [[0.2 * (top / 0.2) ** (i / (k_classes - 1)) for _ in lam] for i in range(k_classes)]
+    lfact = [sum(math.lgamma(x + 1) for x in counts) for counts, _ in rows]
     ll = None
     for _ in range(iters):
+        a = [[math.log(m[k][b] * lam[b]) for b in range(nb)] for k in range(k_classes)]
+        c0 = [math.log(w[k]) - sum(m[k][b] * lam[b] for b in range(nb)) for k in range(k_classes)]
         sw = [0.0] * k_classes
-        sn = [[0.0] * len(lam) for _ in range(k_classes)]
+        sn = [[0.0] * nb for _ in range(k_classes)]
         ll = 0.0
-        for counts, n in rows:
-            lp = [math.log(w[k]) + sum(pois_logpmf(x, m[k][b] * lam[b]) for b, x in enumerate(counts)) for k in range(k_classes)]
+        for (counts, n), lf in zip(rows, lfact):
+            lp = [c0[k] + sum(x * y for x, y in zip(counts, a[k])) for k in range(k_classes)]
             mx = max(lp)
-            s = sum(math.exp(v - mx) for v in lp)
-            ll += n * (mx + math.log(s))
+            e = [math.exp(v - mx) for v in lp]
+            s = sum(e)
+            ll += n * (mx + math.log(s) - lf)
             for k in range(k_classes):
-                r = n * math.exp(lp[k] - mx) / s
+                r = n * e[k] / s
                 sw[k] += r
+                snk = sn[k]
                 for b, x in enumerate(counts):
-                    sn[k][b] += r * x
+                    if x:
+                        snk[b] += r * x
         w = [s / tot for s in sw]
-        m = [[sn[k][b] / (sw[k] * lam[b]) if sw[k] else m[k][b] for b in range(len(lam))] for k in range(k_classes)]
+        if not all(w):
+            if top is not None:
+                raise SystemExit(f"read classes: a class gets no read even with the grid topped at {top:.3g} times the mean")
+            top = max(sum(counts) for counts, _ in rows) / sum(lam)
+            print(f"read classes: class {w.index(0.0)} of the first grid gets no read; grid topped at {top:.3g} times the mean", file=sys.stderr)
+            return em(rows, lam, k_classes, iters, top)
+        m = [[max(sn[k][b] / (sw[k] * lam[b]), M_FLOOR) if sw[k] else m[k][b] for b in range(nb)] for k in range(k_classes)]
     order = sorted(range(k_classes), key=lambda k: sum(m[k]))
     return [w[k] for k in order], [m[k] for k in order], ll
 
 
 def class_target(m_k, curves, c):
-    """Per-class low-bin probabilities at cycle index c, capped as in the Go model."""
-    a, b = m_k[0] * curves[0][c], m_k[1] * curves[1][c]
-    if a + b > MAX_LOW:
-        a, b = a * MAX_LOW / (a + b), b * MAX_LOW / (a + b)
-    return a, b
+    """Per-class lower-bin probabilities at cycle index c, capped as in the Go model."""
+    v = [m * cv[c] for m, cv in zip(m_k, curves)]
+    s = sum(v)
+    if s > MAX_LOW:
+        v = [x * MAX_LOW / s for x in v]
+    return v
 
 
-def self_transition(w, m, curves, rho):
-    """Model P(b at c+1 | b at c) for the low bins, pooled over cycles.
+def self_transition(w, m, curves, rho, head=0):
+    """Model P(b at c+1 | b at c) for the lower bins, pooled over cycles
+    from the first cycle after the head (0-based cycle head, which is drawn
+    afresh) on.
 
-    With stickiness rho_b a cycle keeps a low bin b with probability rho_b
+    With stickiness rho_b a cycle keeps a lower bin b with probability rho_b
     and otherwise draws from nu(b) = pi(b) (1 - rho_b) / (1 - sum rho pi),
     which keeps the per-cycle distribution pi.
     """
+    nb = len(curves)
     L = len(curves[0])
-    num, den = [0.0, 0.0], [0.0, 0.0]
+    num, den = [0.0] * nb, [0.0] * nb
     for k, wk in enumerate(w):
-        for c in range(L - 1):
+        for c in range(head, L - 1):
             p0 = class_target(m[k], curves, c)
             p1 = class_target(m[k], curves, c + 1)
-            z = 1 - rho[0] * p1[0] - rho[1] * p1[1]
-            for i in range(2):
+            z = 1
+            for i in range(nb):
+                z -= rho[i] * p1[i]
+            for i in range(nb):
                 nu = p1[i] * (1 - rho[i]) / z
                 num[i] += wk * p0[i] * (rho[i] + (1 - rho[i]) * nu)
                 den[i] += wk * p0[i]
-    return [num[i] / den[i] for i in range(2)]
+    return [num[i] / den[i] for i in range(nb)]
 
 
-def fit_stickiness(w, m, curves, real):
-    rho = [0.0, 0.0]
+def fit_stickiness(w, m, curves, real, head=0):
+    nb = len(curves)
+    rho = [0.0] * nb
     for _ in range(4):
-        for i in range(2):
+        for i in range(nb):
             lo, hi = 0.0, 0.9
             for _ in range(40):
                 mid = (lo + hi) / 2
                 r = rho[:]
                 r[i] = mid
-                if self_transition(w, m, curves, r)[i] < real[i]:
+                if self_transition(w, m, curves, r, head)[i] < real[i]:
                     lo = mid
                 else:
                     hi = mid
@@ -230,8 +327,8 @@ CONTEXTS = [a + b + c + e for a in BASES for b in BASES for c in BASES for e in 
 CONTEXT_PRIOR = 20.0
 
 
-def fit_context(d, out):
-    """Per mate, read class and low bin, the factor of each 4-base context.
+def fit_context(d, out, lower):
+    """Per mate, read class and lower bin, the factor of each 4-base context.
 
     From context_classes.tsv (illumina_stats.py context): within the reads
     of a class, the calls of a bin in context x over their expected number
@@ -241,27 +338,28 @@ def fit_context(d, out):
     levels are unchanged for reads of the sample's composition).
     """
     rows = read_tsv(os.path.join(d, "context_classes.tsv"))
+    nb = len(lower)
     freq = {}  # (mate, ctx) -> bases
-    cell = {}  # (mate, class, ctx) -> [n11, n25, e11, e25]
+    cell = {}  # (mate, class, ctx) -> [n per lower bin..., expected per lower bin...]
     for r in rows:
         x = r["prev2"] + r["prev"] + r["base"] + r["next"]
         if any(b not in BASES for b in x):
             continue
         m, k = r["mate"], int(r["class"])
         freq[(m, x)] = freq.get((m, x), 0) + int(r["bases"])
-        v = cell.setdefault((m, k, x), [0, 0, 0.0, 0.0])
-        v[0] += int(r["n_Q11"])
-        v[1] += int(r["n_Q25"])
-        v[2] += float(r["exp_Q11"])
-        v[3] += float(r["exp_Q25"])
+        v = cell.setdefault((m, k, x), [0] * nb + [0.0] * nb)
+        for i, q in enumerate(lower):
+            v[i] += int(r[f"n_Q{q}"])
+            v[nb + i] += float(r[f"exp_Q{q}"])
+    zero = [0] * (2 * nb)
     factors = {}
     for mate in ("1", "2"):
         tot = sum(freq.get((mate, x), 0) for x in CONTEXTS)
         pi = {x: freq.get((mate, x), 0) / tot for x in CONTEXTS}
         for k in range(CLASSES):
-            for i, q in enumerate(LOW):
-                o = {x: cell.get((mate, k, x), [0, 0, 0, 0])[i] for x in CONTEXTS}
-                e = {x: cell.get((mate, k, x), [0, 0, 0, 0])[2 + i] for x in CONTEXTS}
+            for i, q in enumerate(lower):
+                o = {x: cell.get((mate, k, x), zero)[i] for x in CONTEXTS}
+                e = {x: cell.get((mate, k, x), zero)[nb + i] for x in CONTEXTS}
                 def pooled(key):
                     po, pe = {}, {}
                     for x in CONTEXTS:
@@ -313,11 +411,11 @@ def fit_pairs(d, out):
     return W
 
 
-def context_summary(d):
+def context_summary(d, lower):
     """Measured quality by called base, by preceding and called base, and
     after GG (context_quals.tsv), per mate and pooled over cycles: bases,
-    mean Phred, P(Q11) and P(Q25) with binomial standard errors. Written to
-    context_summary.tsv."""
+    mean Phred and the probability of each lower bin with binomial standard
+    errors. Written to context_summary.tsv."""
     rows = read_tsv(os.path.join(d, "context_quals.tsv"))
     qcols = [c for c in rows[0] if c.startswith("Q")]
     groups = [
@@ -344,13 +442,33 @@ def context_summary(d):
                 a = agg[x]
                 n = sum(a.values())
                 mq = sum(int(c[1:]) * v for c, v in a.items()) / n
-                p11, p25 = a["Q11"] / n, a["Q25"] / n
-                table.append([mate, name, x, n, f"{mq:.4f}", f"{p11:.6f}", f"{math.sqrt(p11 * (1 - p11) / n):.2g}",
-                              f"{p25:.6f}", f"{math.sqrt(p25 * (1 - p25) / n):.2g}"])
+                row = [mate, name, x, n, f"{mq:.4f}"]
+                for q in lower:
+                    p = a.get(f"Q{q}", 0) / n
+                    row += [f"{p:.6f}", f"{math.sqrt(p * (1 - p) / n):.2g}"]
+                table.append(row)
     with open(os.path.join(d, "context_summary.tsv"), "w", encoding="ascii") as f:
-        f.write("mate\tcontext\tbases_called\tbases\tmean_q\tp_q11\tse_q11\tp_q25\tse_q25\n")
+        f.write("mate\tcontext\tbases_called\tbases\tmean_q" + "".join(f"\tp_q{q}\tse_q{q}" for q in lower) + "\n")
         for r in table:
             f.write("\t".join(str(v) for v in r) + "\n")
+
+
+def head_cycles(rows, top):
+    """The head of one mate's rows of cycle_quals.tsv: the number of
+    leading cycles at which the top value is never written (#39; as
+    illumina_stats.py head_length). HiSeq X writes no Q42 in cycles 1-5
+    (seven runs; cycle 1 is at most Q32 in all but about 1 read in
+    100,000); NovaSeq 6000 has no head. The model draws the head cycles
+    from their measured
+    distributions (QualityParams.Head), whatever the read's class and
+    context; the curves, read classes, stickiness and context factors are
+    fitted to the cycles after it."""
+    h = 0
+    for r in sorted(rows, key=lambda r: int(r["cycle"])):
+        if int(r.get(f"Q{top}") or 0):
+            break
+        h += 1
+    return h
 
 
 def main(d, go_path=None):
@@ -361,60 +479,76 @@ def main(d, go_path=None):
     subs = read_tsv(os.path.join(d, "substitutions.tsv"))
     fq = read_tsv(os.path.join(d, "fastq_summary.tsv"))
     trans = read_tsv(os.path.join(d, "transitions.tsv"))
+    nocall, lower, top = run_bins(d)
+    nb = len(lower)
+    print(f"bins: no-call Q{nocall}, lower {', '.join(f'Q{q}' for q in lower)}, top Q{top}", file=sys.stderr)
     out = []  # (param, mate, index, value)
 
     for mate in ("1", "2"):
         rows = [r for r in cyc if r["mate"] == mate]
         L = max(int(r["cycle"]) for r in rows)
-        body = [r for r in rows if int(r["cycle"]) < L]
+        H = head_cycles(rows, top)
+        if H >= L - 1:
+            raise SystemExit(f"{d}: mate {mate}: the top value Q{top} first appears at cycle {H + 1} of {L}")
+        body = [r for r in rows if H < int(r["cycle"]) < L]
         last = [r for r in rows if int(r["cycle"]) == L][0]
+        if H:
+            print(f"mate {mate}: head of {H} cycles without Q{top}, drawn from their measured distributions", file=sys.stderr)
+            out.append(("head_cycles", mate, 0, H))
+            for r in sorted(rows, key=lambda r: int(r["cycle"]))[:H]:
+                for q in [nocall] + lower + [top]:
+                    out.append((f"head_q{q}", mate, int(r["cycle"]), int(r.get(f"Q{q}") or 0) / int(r["bases"])))
         lam, curves = [], []
-        for q in LOW:
+        for q in lower:
             col = f"Q{q}"
             cs = [int(r["cycle"]) for r in body]
-            fr = [int(r[col]) / int(r["bases"]) for r in body]
+            fr = [int(r.get(col) or 0) / int(r["bases"]) for r in body]
             wt = [int(r["bases"]) for r in body]
             vals = fit_curve(cs, fr, wt)
             for i, v in enumerate(vals):
                 out.append((f"low_q{q}", mate, KNOTS[i], v))
-            fl = int(last[col]) / int(last["bases"])
+            fl = int(last.get(col) or 0) / int(last["bases"])
             final = fl / interp(L, KNOTS, vals)
             out.append((f"final_factor_q{q}", mate, L, final))
             curves.append([interp(c, KNOTS, vals) for c in range(1, L)] + [final * interp(L, KNOTS, vals)])
             # the mean count per read (the reads' sum of the per-cycle
             # fractions; so for pooled runs of different lengths, #36)
-            lam.append(sum(int(r[col]) for r in rows) / max(int(r["bases"]) for r in rows))
+            # after the head, as read_composition.tsv counts them
+            lam.append(sum(int(r.get(col) or 0) for r in rows if int(r["cycle"]) > H) / max(int(r["bases"]) for r in rows))
         crow = {}
         for r in comp:
             if r["mate"] != mate:
                 continue
-            k = (int(r["n_Q11"]), int(r["n_Q25"]))
+            k = tuple(int(r.get(f"n_Q{q}") or 0) for q in lower)
             crow[k] = crow.get(k, 0) + int(r["reads"])
         w, m, ll = em(sorted(crow.items()), lam, CLASSES)
-        npar = CLASSES * 3 - 1
+        npar = CLASSES * (nb + 1) - 1
         nreads = sum(crow.values())
         print(f"mate {mate}: {CLASSES} classes, log-likelihood {ll:.1f}, BIC {npar * math.log(nreads) - 2 * ll:.1f}", file=sys.stderr)
-        out.append(("class_lambda_q11", mate, 0, lam[0]))
-        out.append(("class_lambda_q25", mate, 0, lam[1]))
+        for i, q in enumerate(lower):
+            out.append((f"class_lambda_q{q}", mate, 0, lam[i]))
         for k in range(CLASSES):
             out.append(("class_weight", mate, k, w[k]))
-            out.append(("class_mult_q11", mate, k, m[k][0]))
-            out.append(("class_mult_q25", mate, k, m[k][1]))
-        # measured P(b at c+1 | b at c), pooled over cycles
-        same, frm = [0, 0], [0, 0]
+            for i, q in enumerate(lower):
+                out.append((f"class_mult_q{q}", mate, k, m[k][i]))
+        # measured P(b at c+1 | b at c), pooled over the cycles c after the
+        # head (cycle H + 1, the first after it, is drawn afresh)
+        same, frm = [0] * nb, [0] * nb
         for r in trans:
-            if r["mate"] != mate:
+            if r["mate"] != mate or int(r["cycle"]) <= H:
                 continue
             a, b, n = int(r["from"]), int(r["to"]), int(r["count"])
-            for i, q in enumerate(LOW):
+            for i, q in enumerate(lower):
                 if a == q:
                     frm[i] += n
                     same[i] += n * (b == q)
-        real = [same[i] / frm[i] for i in range(2)]
-        rho = fit_stickiness(w, m, curves, real)
-        for i, q in enumerate(LOW):
+        real = [same[i] / frm[i] for i in range(nb)]
+        rho = fit_stickiness(w, m, curves, real, H)
+        for i, q in enumerate(lower):
             out.append((f"stick_q{q}", mate, 0, rho[i]))
-            print(f"mate {mate}: P(Q{q}|Q{q}) measured {real[i]:.4f}, model {self_transition(w, m, curves, rho)[i]:.4f}", file=sys.stderr)
+        model = self_transition(w, m, curves, rho, H)
+        for i, q in enumerate(lower):
+            print(f"mate {mate}: P(Q{q}|Q{q}) measured {real[i]:.4f}, model {model[i]:.4f}", file=sys.stderr)
 
     # no-calls: N bases per base, pooled over mates
     ncalls = sum(int(r["value"]) for r in fq if r["key"] == "n_calls")
@@ -423,12 +557,12 @@ def main(d, go_path=None):
 
     # errors
     both = {int(r["phred"]): r for r in errq if r["mate"] == "both"}
-    q37 = both[37]
-    e37 = int(q37["overlap_errors"]) / int(q37["overlap_bases"])
-    variant = int(q37["mismatches"]) / int(q37["aligned"]) - e37
+    qtop = both[top]
+    etop = int(qtop["overlap_errors"]) / int(qtop["overlap_bases"])
+    variant = int(qtop["mismatches"]) / int(qtop["aligned"]) - etop
     out.append(("variant_rate", "both", 0, variant))
-    out.append(("error_q37", "both", 0, e37))
-    for q in LOW:
+    out.append((f"error_q{top}", "both", 0, etop))
+    for q in lower:
         agg = {}
         for r in errc:
             if int(r["phred"]) != q:
@@ -443,23 +577,29 @@ def main(d, go_path=None):
         out.append((f"error_q{q}_early_excess", "both", 0, b))
         out.append((f"error_q{q}_tau", "both", 0, tau))
 
-    # Substitution spectrum, from Q11 mismatches (about 99 % sequencing
-    # errors) less the expected sample variants, whose spectrum is that of
-    # the Q37 mismatches scaled to the variant share of the Q37 rate.
+    # Substitution spectrum, from the mismatches of the lower bins that are
+    # nearly all sequencing errors (NovaSeq 6000's Q11: about 99 %) less the
+    # expected sample variants, whose spectrum is that of the top bin's
+    # mismatches scaled to the variant share of the top bin's rate.
+    spec = [q for q in lower if q in both and int(both[q]["mismatches"]) / int(both[q]["aligned"]) >= SPECTRUM_ERRORS * variant]
+    if not spec:
+        raise SystemExit(f"{d}: no lower bin has a mismatch rate {SPECTRUM_ERRORS} times the variant rate {variant:.3g}")
+    print(f"substitution spectrum from {', '.join(f'Q{q}' for q in spec)}", file=sys.stderr)
     by = {(int(r["phred"]), r["ref"]): r for r in subs}
-    raw37 = int(q37["mismatches"]) / int(q37["aligned"])
+    rawtop = int(qtop["mismatches"]) / int(qtop["aligned"])
     rate, total = {}, {}
     for x in "ACGT":
-        r11, r37 = by[(11, x)], by[(37, x)]
-        a11, a37 = int(r11["aligned"]), int(r37["aligned"])
+        rt = by[(top, x)]
+        alow = sum(int(by[(q, x)]["aligned"]) for q in spec)
+        atop = int(rt["aligned"])
         cnt = {}
         for y in "ACGT":
             if y == x:
                 continue
-            v = a11 * int(r37["to_" + y]) / a37 * variant / raw37
-            cnt[y] = max(int(r11["to_" + y]) - v, 0)
+            v = alow * int(rt["to_" + y]) / atop * variant / rawtop
+            cnt[y] = max(sum(int(by[(q, x)]["to_" + y]) for q in spec) - v, 0)
         total[x] = sum(cnt.values())
-        rate[x] = total[x] / a11
+        rate[x] = total[x] / alow
         for y, c in cnt.items():
             out.append(("sub_matrix", x, y, c / total[x]))
     # Per-base factors, normalised to mean 1 over the human genome's base
@@ -473,8 +613,8 @@ def main(d, go_path=None):
 
     have_context = os.path.exists(os.path.join(d, "context_classes.tsv"))
     if have_context:
-        fit_context(d, out)
-        context_summary(d)
+        fit_context(d, out, lower)
+        context_summary(d, lower)
     elif go_path:
         raise SystemExit("context_classes.tsv missing: run illumina_stats.py context first")
 
@@ -483,12 +623,12 @@ def main(d, go_path=None):
         for p, mate, i, v in out:
             f.write(f"{p}\t{mate}\t{i}\t{v:.6g}\n")
     if go_path:
-        info = read_profile(d)
+        info = read_profile(d, lower)
         with open(go_path, "w", encoding="ascii") as f:
-            f.write(go_source(out, info))
+            f.write(go_source(out, info, (nocall, lower, top)))
 
 
-def read_profile(d):
+def read_profile(d, lower):
     """The run description of RESULTS_DIR/profile.tsv (written by
     illumina_calibrate.sh) and the headline statistics of the measured reads
     (fastq_summary.tsv, sam_summary.tsv)."""
@@ -509,8 +649,7 @@ def read_profile(d):
     info["stats"] = {
         "MeanQ": [float(fq[(m, "mean_q")]) for m in "12"],
         "FracQ30": [float(fq[(m, "frac_ge_q30")]) for m in "12"],
-        "FracQ11": [float(fq.get((m, "frac_Q11"), 0)) for m in "12"],
-        "FracQ25": [float(fq.get((m, "frac_Q25"), 0)) for m in "12"],
+        "FracLower": [[float(fq.get((m, f"frac_Q{q}"), 0)) for m in "12"] for q in lower],
         "ReadLength": int(fq[("1", "max_length")]),
         "InsertMedian": float(sam["insert_median"]),
         "InsertMean": float(sam.get("insert_core_mean", sam["insert_mean"])),
@@ -528,9 +667,10 @@ def round5(x):
     return int(5 * math.floor(x / 5 + 0.5))
 
 
-def go_source(out, info):
+def go_source(out, info, bins):
     """Render the fitted parameters of one run as a Go file holding its
     Profile (internal/genomics/illumina/profile_<accession>.go)."""
+    nocall, lower, top = bins
     P = {}
     for p, mate, i, v in out:
         P[(p, str(mate), str(i))] = float(f"{v:.6g}")
@@ -543,6 +683,7 @@ def go_source(out, info):
     L = st["ReadLength"]
     sfx = info.get("id", acc).upper()
     runs = info["runs"]
+    gobins = "[]byte{" + ", ".join(str(q) for q in [nocall] + lower + [top]) + "}"
     if runs:
         about = [
             f"// profile{sfx} is fitted to {int(info['pairs']):,} read pairs pooled from {len(runs)} {info['instrument']}",
@@ -554,6 +695,12 @@ def go_source(out, info):
             f"// profile{sfx} is fitted to the first {int(info['pairs']):,} read pairs (2x{L}) of ENA",
             f"// run {acc} ({info['instrument']}, human WGS); see",
         ]
+    if info.get("sampling"):
+        # #39: reads not the run's first pairs (illumina_sample_cram.sh)
+        about[0] = about[0].replace("the first ", "")
+        about[1] = about[1].replace("the first ", "")
+        about[-1] = about[-1].removesuffix("; see") + ":"
+        about += [f"// {info['sampling']}; see"]
     lines = [
         "// Code generated by scripts/acceptance/calibrate/illumina/fit_illumina.py; DO NOT EDIT.",
         "",
@@ -590,22 +737,31 @@ def go_source(out, info):
     lines += [
         "	Stats: RunStats{",
         f"		MeanQ: [2]float64{{{st['MeanQ'][0]:.4g}, {st['MeanQ'][1]:.4g}}}, FracQ30: [2]float64{{{st['FracQ30'][0]:.4g}, {st['FracQ30'][1]:.4g}}},",
-        f"		FracQ11: [2]float64{{{st['FracQ11'][0]:.4g}, {st['FracQ11'][1]:.4g}}}, FracQ25: [2]float64{{{st['FracQ25'][0]:.4g}, {st['FracQ25'][1]:.4g}}},",
+        "		FracLower: [][2]float64{" + ", ".join(f"{{{v[0]:.4g}, {v[1]:.4g}}}" for v in st["FracLower"]) + "},",
         f"		InsertMedian: {st['InsertMedian']:.6g}, InsertMean: {st['InsertMean']:.6g}, InsertSD: {st['InsertSD']:.6g},",
         "	},",
     ]
     for mate in ("1", "2"):
-        final = [i for (p, m, i) in P if p == "final_factor_q11" and m == mate][0]
+        final = [i for (p, m, i) in P if p == f"final_factor_q{lower[0]}" and m == mate][0]
         lines.append(f"	Read{mate}: QualityParams{{")
+        lines.append(f"		Bins: {gobins},")
+        if ("head_cycles", mate, "0") in P:
+            lines.append("		Head: [][]float64{")
+            for c in range(1, int(P[("head_cycles", mate, "0")]) + 1):
+                lines.append("			{" + ", ".join(g(f"head_q{q}", mate, c) for q in [nocall] + lower + [top]) + f"}}, // cycle {c}")
+            lines.append("		},")
         lines.append("		Knots: []int{" + ", ".join(str(k) for k in KNOTS) + "},")
-        lines.append("		Low:   []float64{" + ", ".join(g("low_q11", mate, k) for k in KNOTS) + "},")
-        lines.append("		Mid:   []float64{" + ", ".join(g("low_q25", mate, k) for k in KNOTS) + "},")
-        lines.append(f"		FinalLow: {g('final_factor_q11', mate, final)}, FinalMid: {g('final_factor_q25', mate, final)},")
+        lines.append("		Frac: [][]float64{")
+        for q in lower:
+            lines.append("			{" + ", ".join(g(f"low_q{q}", mate, k) for k in KNOTS) + f"}}, // Q{q}")
+        lines.append("		},")
+        lines.append("		Final: []float64{" + ", ".join(g(f"final_factor_q{q}", mate, final) for q in lower) + "},")
         lines.append("		Classes: []ReadClass{")
         for k in range(CLASSES):
-            lines.append(f"			{{Weight: {g('class_weight', mate, k)}, Low: {g('class_mult_q11', mate, k)}, Mid: {g('class_mult_q25', mate, k)}, Context: read{mate}Context{sfx}[{k}]}},")
+            mult = ", ".join(g(f"class_mult_q{q}", mate, k) for q in lower)
+            lines.append(f"			{{Weight: {g('class_weight', mate, k)}, Mult: []float64{{{mult}}}, Context: read{mate}Context{sfx}[{k}]}},")
         lines.append("		},")
-        lines.append(f"		StickLow: {g('stick_q11', mate)}, StickMid: {g('stick_q25', mate)},")
+        lines.append("		Stick: []float64{" + ", ".join(g(f"stick_q{q}", mate) for q in lower) + "},")
         lines.append(f"		NoCall: {g('nocall_rate')},")
         lines.append("	},")
     if ("class_pair", "pair", "0:0") in P:
@@ -616,9 +772,14 @@ def go_source(out, info):
     early = lambda q: repr(float(f"{P[(f'error_q{q}_late', 'both', '0')] + P[(f'error_q{q}_early_excess', 'both', '0')]:.6g}"))
     lines += [
         "	Errors: ErrorParams{",
-        f"		High:     {g('error_q37')},",
-        f"		MidEarly: {early(25)}, MidLate: {g('error_q25_late')}, MidTau: {g('error_q25_tau')},",
-        f"		LowEarly: {early(11)}, LowLate: {g('error_q11_late')}, LowTau: {g('error_q11_tau')},",
+        f"		Bins: {gobins},",
+        f"		Top:  {g(f'error_q{top}')},",
+        "		Lower: []RateCurve{",
+    ]
+    for q in lower:
+        lines.append(f"			{{Early: {early(q)}, Late: {g(f'error_q{q}_late')}, Tau: {g(f'error_q{q}_tau')}}}, // Q{q}")
+    lines += [
+        "		},",
         "		BaseFactor: [4]float64{" + ", ".join(g("base_factor", x) for x in "ACGT") + "},",
         "		Matrix: [4][4]float64{",
     ]
@@ -634,11 +795,11 @@ def go_source(out, info):
         "}",
         "",
     ]
-    lines += context_source(out, sfx)
+    lines += context_source(out, sfx, lower)
     return "\n".join(lines)
 
 
-def context_source(out, sfx):
+def context_source(out, sfx, lower):
     """The context frequencies and factors (fit_context) as Go source."""
     C = {}
     for p, mate, i, v in out:
@@ -649,6 +810,7 @@ def context_source(out, sfx):
         # 8 values per line
         return ["		" + ", ".join(f"{v:.4g}" for v in vals[j : j + 8]) + "," for j in range(0, len(vals), 8)]
 
+    names = ", ".join(f"Q{q}" for q in lower)
     lines = [
         f"// contextFreq{sfx} is the frequency of each 4-base context (index 64 b(-2) +",
         "// 16 b(-1) + 4 b(0) + b(+1), A, C, G, T = 0-3) in the measured reads, both",
@@ -658,20 +820,25 @@ def context_source(out, sfx):
     lines += row([C[("context_freq", "both", x)] for x in CONTEXTS])
     lines += ["}", ""]
     for mate in ("1", "2"):
-        lines.append(f"// read{mate}Context{sfx}[k] are the context factors of read {mate}'s class k: P(Q11)")
-        lines.append("// and P(Q25) at a cycle are multiplied by Low and Mid of the cycle's context.")
+        lines.append(f"// read{mate}Context{sfx}[k] are the context factors of read {mate}'s class k: the")
+        lines.append(f"// probabilities of the lower bins ({names}) at a cycle are multiplied by F of")
+        lines.append("// the cycle's context.")
         lines.append(f"var read{mate}Context{sfx} = [...]*ContextFactors{{")
         for k in range(CLASSES):
             lines.append(f"	NewContextFactors(&contextFreq{sfx},")
-            for q in LOW:
+            for q in lower:
                 lines.append("		[256]float64{")
                 lines += ["	" + l for l in row([C[(f"context_q{q}", mate, f"{k}:{x}")] for x in CONTEXTS])]
-                lines.append("		}," if q == LOW[0] else "		}),")
+                lines.append("		}," if q != lower[-1] else "		}),")
         lines += ["}", ""]
     return lines
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--bins":
+        nocall, lower, top = run_bins(sys.argv[2])
+        print(",".join(str(q) for q in [nocall] + lower + [top]))
+        sys.exit(0)
     if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
     main(*sys.argv[1:])

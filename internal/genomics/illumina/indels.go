@@ -79,6 +79,7 @@ package illumina
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/bits"
 	"math/rand/v2"
@@ -99,9 +100,10 @@ type IndelParams struct {
 	HPInsSize, HPDelSize   [2][]float64
 	STRInsSize, STRDelSize []float64
 	BgInsSize, BgDelSize   []float64
-	// InsQual and DelQual are the quality distributions (over Bins) of an
-	// inserted base and of the bases either side of a deletion.
-	InsQual, DelQual [4]float64
+	// InsQual and DelQual are the quality distributions of an inserted
+	// base and of the bases either side of a deletion, over the profile's
+	// quality values (QualityParams.Bins).
+	InsQual, DelQual []float64
 }
 
 // LongRun is the run length from which homopolymer slips have their own
@@ -171,19 +173,26 @@ type Indel struct {
 // IndelModel is IndelParams prepared for drawing.
 type IndelModel struct {
 	p IndelParams
+	// bins are the quality values of InsQual and DelQual.
+	bins []byte
 	// q is the candidate rate of the thinned short runs (hp), short tracts
 	// (str) and background bases (bg); logq is log(1 − q).
 	hpQ, strQ, bgQ          float64
 	hpLogQ, strLogQ, bgLogQ float64
 }
 
-// NewIndelModel prepares p for drawing, or returns nil when p makes no
-// errors.
-func NewIndelModel(p IndelParams) *IndelModel {
+// NewIndelModel prepares p for drawing, with the quality values bins of
+// its InsQual and DelQual (the profile's QualityParams.Bins), or returns
+// nil when p makes no errors. It panics when the quality distributions do
+// not have one weight per value of bins.
+func NewIndelModel(p IndelParams, bins []byte) *IndelModel {
 	if !p.Enabled() {
 		return nil
 	}
-	m := &IndelModel{p: p}
+	if len(p.InsQual) != len(bins) || len(p.DelQual) != len(bins) {
+		panic(fmt.Sprintf("illumina: indel quality distributions of %d and %d weights for %d quality values", len(p.InsQual), len(p.DelQual), len(bins)))
+	}
+	m := &IndelModel{p: p, bins: bins}
 	for h := 1; h < hpDirect; h++ {
 		m.hpQ = max(m.hpQ, rateAt(p.HPIns, h-1)+rateAt(p.HPDel, h-1))
 	}
@@ -681,16 +690,29 @@ loop:
 // errors edits: each inserted base's from InsQual and the bases either side
 // of a deletion from DelQual, one value from r each.
 func (m *IndelModel) Qualities(r *rand.Rand, qual []byte, edits []Indel) {
+	m.QualitiesAfter(r, qual, edits, 0)
+}
+
+// QualitiesAfter is Qualities for a read whose first head cycles are its
+// quality model's head (QualityParams.Head, #39): their qualities, drawn
+// from the head's measured distributions, are kept (a value is still drawn
+// from r for each), so that an indel error there does not write a value
+// the run never writes at that cycle (HiSeq X's Q42 in cycles 1-5).
+func (m *IndelModel) QualitiesAfter(r *rand.Rand, qual []byte, edits []Indel, head int) {
 	for _, e := range edits {
 		if e.Insertion {
 			for c := e.Cycle; c < e.Cycle+e.Len && c < len(qual); c++ {
-				qual[c] = pick(m.p.InsQual, r.Float64())
+				if v := m.bins[pick(m.p.InsQual, r.Float64())]; c >= head {
+					qual[c] = v
+				}
 			}
 			continue
 		}
 		for _, c := range [2]int{e.Cycle - 1, e.Cycle} {
 			if c >= 0 && c < len(qual) {
-				qual[c] = pick(m.p.DelQual, r.Float64())
+				if v := m.bins[pick(m.p.DelQual, r.Float64())]; c >= head {
+					qual[c] = v
+				}
 			}
 		}
 	}

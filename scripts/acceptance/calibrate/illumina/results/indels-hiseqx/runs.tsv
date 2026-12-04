@@ -1,0 +1,7 @@
+set	role	study	center	library_protocol	nominal_insert	pairs	md5_r1	md5_r2
+ERR1289419	fitted	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	416	1000000	fc6b8ee768f8a9e3cd72c8fd9be681e0	57cd6c38457a35d4b0c59f747f6dfabe
+ERR1407995	fitted	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	427	1000000	bcf44a6bb8e2fce79654e8a1b43e6272	73b988503b37ebaed6ddf33950047816
+ERR1344066	fitted	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	426	1000000	701f6ef852e9e423b294f122f622356a	9c957a49688715c7376511a92ead8694
+pooled	pool	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	416	1000000	fc6b8ee768f8a9e3cd72c8fd9be681e0	57cd6c38457a35d4b0c59f747f6dfabe
+pooled	pool	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	427	1000000	bcf44a6bb8e2fce79654e8a1b43e6272	73b988503b37ebaed6ddf33950047816
+pooled	pool	PRJEB6463	Wellcome Sanger Institute;SC	HiSeqX PCR free	426	1000000	701f6ef852e9e423b294f122f622356a	9c957a49688715c7376511a92ead8694

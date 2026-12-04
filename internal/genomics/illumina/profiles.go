@@ -65,9 +65,11 @@ type RunInfo struct {
 
 // RunStats are headline statistics of the measured reads: per mate (read
 // 1, read 2) the mean quality, the fraction of bases at Q30 or more and of
-// Q11 and Q25 bases, and the proper pairs' insert sizes.
+// the bases of each lower bin (FracLower[b], the bin
+// QualityParams.Bins[1+b]), and the proper pairs' insert sizes.
 type RunStats struct {
-	MeanQ, FracQ30, FracQ11, FracQ25   [2]float64
+	MeanQ, FracQ30                     [2]float64
+	FracLower                          [][2]float64
 	InsertMedian, InsertMean, InsertSD float64
 }
 
@@ -136,6 +138,46 @@ func LookupProfile(name string) (*Profile, error) {
 		}
 	}
 	return nil, fmt.Errorf("unknown illumina profile %q: want one of %s", name, strings.Join(ProfileNames(), ", "))
+}
+
+// Bins returns the quality values the profile writes (QualityParams.Bins),
+// measured from its run.
+func (p *Profile) Bins() []byte { return p.Read1.Bins }
+
+// Validate reports whether the parts of p agree: both mates' quality
+// models are valid with the same bins, the error model and the indel
+// qualities have those bins, the mate coupling has a weight per pair of
+// classes and the headline statistics a fraction per lower bin.
+func (p *Profile) Validate() error {
+	for m, q := range []QualityParams{p.Read1, p.Read2} {
+		if err := q.Validate(); err != nil {
+			return fmt.Errorf("%s read %d: %w", p.Name, m+1, err)
+		}
+	}
+	bins := p.Bins()
+	if !slices.Equal(p.Read2.Bins, bins) || !slices.Equal(p.Errors.Bins, bins) {
+		return fmt.Errorf("%s: quality values read 1 %v, read 2 %v, errors %v", p.Name, bins, p.Read2.Bins, p.Errors.Bins)
+	}
+	if len(p.Errors.Lower) != len(bins)-2 {
+		return fmt.Errorf("%s: %d error curves for %d lower bins", p.Name, len(p.Errors.Lower), len(bins)-2)
+	}
+	if p.Indels.Enabled() && (len(p.Indels.InsQual) != len(bins) || len(p.Indels.DelQual) != len(bins)) {
+		return fmt.Errorf("%s: indel qualities over %d and %d values, not the %d bins", p.Name, len(p.Indels.InsQual), len(p.Indels.DelQual), len(bins))
+	}
+	if p.Pairs.Coupled() {
+		if len(p.Pairs.Joint) != len(p.Read1.Classes) {
+			return fmt.Errorf("%s: %d joint rows for %d read-1 classes", p.Name, len(p.Pairs.Joint), len(p.Read1.Classes))
+		}
+		for _, row := range p.Pairs.Joint {
+			if len(row) != len(p.Read2.Classes) {
+				return fmt.Errorf("%s: a joint row of %d for %d read-2 classes", p.Name, len(row), len(p.Read2.Classes))
+			}
+		}
+	}
+	if len(p.Stats.FracLower) != len(bins)-2 {
+		return fmt.Errorf("%s: %d lower-bin fractions for %d lower bins", p.Name, len(p.Stats.FracLower), len(bins)-2)
+	}
+	return nil
 }
 
 // Params returns the quality model of mate (1 or 2; 1 for single-end

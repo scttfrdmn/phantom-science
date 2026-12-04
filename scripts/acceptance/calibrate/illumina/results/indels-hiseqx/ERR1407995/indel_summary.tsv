@@ -1,0 +1,38 @@
+key	events	value	ci_low	ci_high
+pairs		1000000		
+proper_usable_pairs		925364		
+overlap_pairs		15002		
+positions		410143		
+skipped_ref		0		
+excluded_near_other_mate		18		
+excluded_repeat_at_edge		11		
+excluded_other_mate_mismatch		3		
+excluded_gap_pair		11		
+excluded_hotspot		7		
+mate_bases		820286		
+indel_events		15		
+indel_rate_per_base	15	1.82863e-05	1.02347e-05	3.01605e-05
+indel_bases_per_base	60	7.31452e-05	5.58175e-05	9.41524e-05
+mate1_indel_rate_per_base	8	1.95054e-05	8.42104e-06	3.84334e-05
+mate2_indel_rate_per_base	7	1.70672e-05	6.86191e-06	3.5165e-05
+indel_length1_rate_per_base	5	6.09544e-06	1.97917e-06	1.42247e-05
+indel_length2_rate_per_base	5	6.09544e-06	1.97917e-06	1.42247e-05
+indel_length3+_rate_per_base	5	6.09544e-06	1.97917e-06	1.42247e-05
+ins_events		6		
+ins_rate_per_base	6	7.31452e-06	2.6843e-06	1.59206e-05
+ins_bases_per_base	46	5.6078e-05	4.10561e-05	7.48002e-05
+mate1_ins_rate_per_base	4	9.7527e-06	2.65728e-06	2.49708e-05
+mate2_ins_rate_per_base	2	4.87635e-06	5.90548e-07	1.7615e-05
+ins_length1_rate_per_base	1	1.21909e-06	3.08646e-08	6.79232e-06
+ins_length2_rate_per_base	0	0	0	4.49706e-06
+ins_length3+_rate_per_base	5	6.09544e-06	1.97917e-06	1.42247e-05
+del_events		9		
+del_rate_per_base	9	1.09718e-05	5.017e-06	2.08279e-05
+del_bases_per_base	14	1.70672e-05	9.33081e-06	2.86359e-05
+mate1_del_rate_per_base	4	9.7527e-06	2.65728e-06	2.49708e-05
+mate2_del_rate_per_base	5	1.21909e-05	3.95834e-06	2.84494e-05
+del_length1_rate_per_base	4	4.87635e-06	1.32864e-06	1.24854e-05
+del_length2_rate_per_base	5	6.09544e-06	1.97917e-06	1.42247e-05
+del_length3+_rate_per_base	0	0	0	4.49706e-06
+concordant_events		42		
+concordant_rate_per_position	42	0.000102403	7.38033e-05	0.00013842

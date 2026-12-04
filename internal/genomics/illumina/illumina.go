@@ -61,7 +61,24 @@
 // github.com/benjjneb/dada2 issue #791, 2019). A Q2 base is a no-call,
 // written as N.
 //
-// A read's quality string is generated as follows.
+// # Bin sets
+//
+// The model is written for any small set of binned quality values (#39):
+// QualityParams.Bins lists the values a run writes, measured from its reads
+// (fit_illumina.py takes them from the run's quality columns and rejects a
+// run with more than MaxBins), in increasing order: the no-call value
+// first, the top bin last and the K lower bins between them. Every
+// parameter the description below gives for Q11 and Q25, NovaSeq's K = 2
+// lower bins, exists once per lower bin: the per-cycle curves (Frac), the
+// final-cycle factors, the stickiness, the class multipliers, the context
+// factors, the substitution-rate curves (ErrorParams.Lower) and the
+// qualities of indel errors; the top bin takes what the lower bins and
+// no-calls leave, and has one substitution rate (ErrorParams.Top). The
+// NovaSeq profiles are this model with Bins = NovaSeqBins, and their output
+// is the four-valued model's to the bit (identity_test.go pins it).
+//
+// A read's quality string is generated as follows (described for NovaSeq,
+// Q11 and Q25 standing for the lower bins).
 //
 //   - The read draws a quality class k (weight w_k). Reads differ a lot:
 //     in DRR276626 read 1, 11 % of reads have no base below Q37, the median
@@ -70,8 +87,8 @@
 //   - The mean fractions of Q11 and Q25 at cycle c, l_11(c) and l_25(c),
 //     are piecewise linear in c between knots (fitted by least squares to
 //     cycles 1-150), extended linearly past the last knot, and multiplied
-//     by FinalLow and FinalMid at a read's final cycle (the last cycle of a
-//     NovaSeq read is about 25 % worse than the one before). So the class
+//     by Final at a read's final cycle (the last cycle of a NovaSeq read is
+//     about 25 % worse than the one before). So the class
 //     k read has P(Q11) = m_k,11·l_11(c) and P(Q25) = m_k,25·l_25(c) at
 //     cycle c (their sum capped at 0.98), P(Q2) = NoCall and Q37 otherwise.
 //     The weights and multipliers were fitted by EM to the per-read counts
@@ -81,7 +98,7 @@
 //     reads P(low | low k cycles earlier) is the same for every k from 1 to
 //     80, so the clustering of low-quality calls comes from the read, not
 //     from neighbouring cycles. A small stickiness (a Q11 cycle repeats
-//     with probability StickLow, a Q25 cycle with StickMid, with the other
+//     with probability Stick[0], a Q25 cycle with Stick[1], with the other
 //     draws adjusted so the cycle's distribution is unchanged) matches the
 //     measured P(Q11 | Q11) and P(Q25 | Q25) of adjacent cycles.
 //   - Qualities depend on the read's bases (QualitiesFor, #35). In
@@ -133,8 +150,9 @@
 // the rate of the sample's own variants (0.092 % per base). The variant
 // rate is the Q37 mismatch rate less the Q37 error rate where mates overlap
 // (a mismatch in one mate where the other mate has the reference base). Q37
-// bases have one rate, 3.2·10⁻⁴ (Phred 35, not 37). Q25 and Q11 bases get
-// worse along the read: e(c) = late − (late − early)·exp(−(c−1)/τ), Q11
+// bases (the top bin) have one rate, 3.2·10⁻⁴ (Phred 35, not 37). Q25 and
+// Q11 bases (each lower bin) get worse along the read:
+// e(c) = late − (late − early)·exp(−(c−1)/τ), Q11
 // from 2.9 % at cycle 1 to 8.3 % at cycle 150 (Phred Q11 is 7.9 %), Q25
 // from 0.07 % to 0.25 % (Phred Q25 is 0.32 %); in DRR394916 and
 // ERR15600747 Q25 rises ever faster (τ < 0), from 0.13 % and 0.07 % to
@@ -187,6 +205,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/scttfrdmn/phantom-science/internal/detmath"
 	"github.com/scttfrdmn/phantom-science/pkg/types"
@@ -200,47 +219,65 @@ const (
 	QHigh   = 37 // 'F'
 )
 
-// Bins lists the quality values in increasing order.
-var Bins = [4]byte{QNoCall, QLow, QMid, QHigh}
+// NovaSeqBins is the bin set of NovaSeq 6000 (RTA3) runs, the quality
+// values in increasing order (see QualityParams.Bins).
+var NovaSeqBins = []byte{QNoCall, QLow, QMid, QHigh}
 
-// maxLow caps P(Q11) + P(Q25) of a class at a cycle.
+// MaxBins bounds the number of quality values of a bin set.
+const MaxBins = 64
+
+// maxLow caps the summed probability of a class's lower bins at a cycle.
 const maxLow = 0.98
 
+// ones holds the context factors of no context effect.
+var ones = func() (v [MaxBins]float64) {
+	for i := range v {
+		v[i] = 1
+	}
+	return v
+}()
+
 // ReadClass is a read quality class: a share of reads and the factors by
-// which their Q11 and Q25 fractions differ from the mean.
+// which their fractions of each lower bin differ from the mean.
 type ReadClass struct {
-	Weight   float64
-	Low, Mid float64
-	// Context, when set, multiplies the class's Q11 and Q25 probabilities
-	// at a cycle by factors of the cycle's sequence context
-	// (QualitiesFor); nil means no context effect.
+	Weight float64
+	// Mult[b] multiplies the per-cycle fraction of lower bin b
+	// (QualityParams.Frac[b]).
+	Mult []float64
+	// Context, when set, multiplies the class's lower-bin probabilities at
+	// a cycle by factors of the cycle's sequence context (QualitiesFor);
+	// nil means no context effect.
 	Context *ContextFactors
 }
 
-// ContextFactors are the factors by which a read class's P(Q11) and P(Q25)
-// at a cycle depend on the cycle's 4-base context: the bases two before,
-// one before, at and one after the cycle, in sequencing orientation.
-// Low[x] and Mid[x] are indexed by ContextIndex.
+// ContextFactors are the factors by which a read class's lower-bin
+// probabilities at a cycle depend on the cycle's 4-base context: the bases
+// two before, one before, at and one after the cycle, in sequencing
+// orientation. F[b][x] is the factor of lower bin b, x indexed by
+// ContextIndex.
 type ContextFactors struct {
-	Low, Mid [256]float64
-	// ext[e] holds the Low and Mid factors of a context with unknown
-	// positions (past the read's ends, or not A/C/G/T), averaged over the
-	// contexts that match its known bases, weighted by the context
-	// frequencies of the measured reads (NewContextFactors); e is
-	// 125·s(−2) + 25·s(−1) + 5·s(0) + s(+1) with s = 4 for unknown. For
-	// fully known contexts it holds Low and Mid.
-	ext [625][2]float64
+	F [][256]float64
+	// ext[e·K + b] holds the factor of lower bin b (K = len(F)) of a
+	// context with unknown positions (past the read's ends, or not
+	// A/C/G/T), averaged over the contexts that match its known bases,
+	// weighted by the context frequencies of the measured reads
+	// (NewContextFactors); e is 125·s(−2) + 25·s(−1) + 5·s(0) + s(+1) with
+	// s = 4 for unknown. For fully known contexts it holds F.
+	ext []float64
 }
 
-// NewContextFactors returns the factors low and mid (indexed by
-// ContextIndex) with the averages for contexts with unknown bases
+// NewContextFactors returns the factors f[b] of each lower bin b (indexed
+// by ContextIndex) with the averages for contexts with unknown bases
 // precomputed, weighted by the context frequencies freq of the reads they
 // were measured on.
-func NewContextFactors(freq *[256]float64, low, mid [256]float64) *ContextFactors {
-	f := &ContextFactors{Low: low, Mid: mid}
-	for e := range f.ext {
+func NewContextFactors(freq *[256]float64, f ...[256]float64) *ContextFactors {
+	k := len(f)
+	cf := &ContextFactors{F: f, ext: make([]float64, 625*k)}
+	var acc [MaxBins]float64
+	for e := range 625 {
 		s := [4]int{e / 125, e / 25 % 5, e / 5 % 5, e % 5}
-		var l, m, w float64
+		clear(acc[:k])
+		var w float64
 		for x := range 256 {
 			d := [4]int{x >> 6, x >> 4 & 3, x >> 2 & 3, x & 3}
 			if (s[0] != 4 && s[0] != d[0]) || (s[1] != 4 && s[1] != d[1]) ||
@@ -248,16 +285,26 @@ func NewContextFactors(freq *[256]float64, low, mid [256]float64) *ContextFactor
 				continue
 			}
 			pi := freq[x]
-			l += float64(pi * low[x])
-			m += float64(pi * mid[x])
+			for b := range k {
+				acc[b] += float64(pi * f[b][x])
+			}
 			w += pi
 		}
-		f.ext[e] = [2]float64{1, 1}
-		if w > 0 {
-			f.ext[e] = [2]float64{l / w, m / w}
+		for b := range k {
+			v := 1.0
+			if w > 0 {
+				v = acc[b] / w
+			}
+			cf.ext[e*k+b] = v
 		}
 	}
-	return f
+	return cf
+}
+
+// at returns the factors of the lower bins at extended context e.
+func (f *ContextFactors) at(e int) []float64 {
+	k := len(f.F)
+	return f.ext[e*k : e*k+k]
 }
 
 // ContextIndex returns the index 64·b(−2) + 16·b(−1) + 4·b(0) + b(+1) of
@@ -305,20 +352,90 @@ func contextAt(seq []byte, c int) int {
 // QualityParams parameterises the binned quality model of one mate (see
 // the package documentation).
 type QualityParams struct {
-	// Knots are 1-based cycles in increasing order; Low and Mid are the
-	// mean fractions of Q11 and Q25 at those cycles.
-	Knots    []int
-	Low, Mid []float64
-	// FinalLow and FinalMid multiply the fractions at a read's last cycle.
-	FinalLow, FinalMid float64
+	// Bins are the quality values (Phred scores) the run writes, measured
+	// from its reads, in increasing order: Bins[0] is the no-call (written
+	// as N), the last the top bin, and the K = len(Bins) − 2 values between
+	// them the lower bins, whose shares the model fits; the top bin takes
+	// the rest. NovaSeq 6000: 2, 11, 25, 37 (NovaSeqBins).
+	Bins []byte
+	// Head, when set, holds the measured distribution over Bins of each
+	// of a read's first len(Head) cycles, at which the run never writes
+	// its top bin (HiSeq X: no Q42 in cycles 1-5, and cycle 1 at most Q32
+	// in all but about 1 read in 100,000).
+	// Those cycles are drawn from it alone, whatever the read's class and
+	// sequence; the curves, classes, stickiness and context factors are of
+	// the cycles after it, the first of which is drawn afresh as a read's
+	// first cycle is. NovaSeq 6000 has no head.
+	Head [][]float64
+	// Knots are 1-based cycles in increasing order; Frac[b] are the mean
+	// fractions of lower bin b (Bins[1+b]) at those cycles.
+	Knots []int
+	Frac  [][]float64
+	// Final[b] multiplies the fraction of lower bin b at a read's last
+	// cycle.
+	Final []float64
 	// Classes are the read quality classes; their weights sum to 1 and
 	// their weighted factors average to 1.
 	Classes []ReadClass
-	// StickLow and StickMid are the probabilities that a Q11 or Q25 cycle
-	// is repeated at the next cycle beyond its share of that cycle.
-	StickLow, StickMid float64
-	// NoCall is P(Q2) per base.
+	// Stick[b] is the probability that a cycle of lower bin b is repeated
+	// at the next cycle beyond its share of that cycle.
+	Stick []float64
+	// NoCall is P(no-call) per base.
 	NoCall float64
+}
+
+// lower returns the number of lower bins.
+func (p QualityParams) lower() int { return len(p.Bins) - 2 }
+
+// Validate reports whether p's parts agree on its bins: at least one lower
+// bin, increasing values below MaxBins of them, a curve, a final factor and
+// a stickiness per lower bin, a distribution over the bins per head cycle,
+// and a factor per lower bin in every class.
+func (p QualityParams) Validate() error {
+	n, k := len(p.Bins), p.lower()
+	if n < 3 || n > MaxBins {
+		return fmt.Errorf("%d quality values, want 3 to %d", n, MaxBins)
+	}
+	for i := 1; i < n; i++ {
+		if p.Bins[i] <= p.Bins[i-1] {
+			return fmt.Errorf("quality values %v not increasing", p.Bins)
+		}
+	}
+	if len(p.Frac) != k || len(p.Final) != k || len(p.Stick) != k {
+		return fmt.Errorf("%d lower bins, %d curves, %d final factors, %d stickiness", k, len(p.Frac), len(p.Final), len(p.Stick))
+	}
+	if len(p.Knots) == 0 {
+		return fmt.Errorf("no knots")
+	}
+	for b, v := range p.Frac {
+		if len(v) != len(p.Knots) {
+			return fmt.Errorf("lower bin Q%d: %d values for %d knots", p.Bins[1+b], len(v), len(p.Knots))
+		}
+	}
+	for c, h := range p.Head {
+		if len(h) != n {
+			return fmt.Errorf("head cycle %d: %d values for %d bins", c+1, len(h), n)
+		}
+		s := 0.0
+		for _, v := range h {
+			if v < 0 {
+				return fmt.Errorf("head cycle %d: negative probability %g", c+1, v)
+			}
+			s += v
+		}
+		if math.Abs(s-1) > 1e-4 {
+			return fmt.Errorf("head cycle %d: probabilities sum to %g", c+1, s)
+		}
+	}
+	if len(p.Classes) == 0 {
+		return fmt.Errorf("no read classes")
+	}
+	for i, c := range p.Classes {
+		if len(c.Mult) != k || (c.Context != nil && len(c.Context.F) != k) {
+			return fmt.Errorf("class %d: factors for a different number of lower bins than %d", i, k)
+		}
+	}
+	return nil
 }
 
 // curve evaluates the piecewise-linear curve vals over p.Knots at 1-based
@@ -336,52 +453,89 @@ func (p QualityParams) curve(vals []float64, x int, j *int) float64 {
 	return max(0, vals[*j]+float64(t*(vals[*j+1]-vals[*j])))
 }
 
-// means returns the mean Q11 and Q25 fractions at 0-based cycle c of a read
-// of n cycles.
-func (p QualityParams) means(c, n int, j *int) (low, mid float64) {
-	low, mid = p.curve(p.Low, c+1, j), p.curve(p.Mid, c+1, j)
-	if c == n-1 {
-		low, mid = float64(low*p.FinalLow), float64(mid*p.FinalMid)
+// means sets m[b] to the mean fraction of lower bin b at 0-based cycle c of
+// a read of n cycles.
+func (p QualityParams) means(m []float64, c, n int, j *int) {
+	for b, v := range p.Frac {
+		m[b] = p.curve(v, c+1, j)
+		if c == n-1 {
+			m[b] = float64(m[b] * p.Final[b])
+		}
 	}
-	return low, mid
 }
 
-// classTarget returns class k's distribution over Bins given the mean
-// fractions.
-func (p QualityParams) classTarget(k ReadClass, low, mid float64) [4]float64 {
-	return p.contextTarget(k, low, mid, [2]float64{1, 1})
-}
-
-// contextTarget returns class k's distribution over Bins given the mean
-// fractions and the context factors f of Q11 and Q25 (1, 1 for none).
-func (p QualityParams) contextTarget(k ReadClass, low, mid float64, f [2]float64) [4]float64 {
-	a, b := float64(float64(k.Low*low)*f[0]), float64(float64(k.Mid*mid)*f[1])
-	if s := a + b; s > maxLow {
-		a, b = a*maxLow/s, b*maxLow/s
+// target sets t (one entry per Bins) to class k's distribution given the
+// mean fractions m of the lower bins and their context factors f (ones for
+// none).
+func (p QualityParams) target(t []float64, k *ReadClass, m, f []float64) {
+	nl := len(m)
+	s := 0.0
+	for b := range nl {
+		v := float64(float64(k.Mult[b]*m[b]) * f[b])
+		t[1+b] = v
+		s += v
+	}
+	if s > maxLow {
+		for b := range nl {
+			t[1+b] = t[1+b] * maxLow / s
+		}
 	}
 	nc := p.NoCall
-	return [4]float64{nc, a, b, max(0, 1-nc-a-b)}
+	t[0] = nc
+	top := 1 - nc
+	for b := range nl {
+		top -= t[1+b]
+	}
+	t[nl+1] = max(0, top)
+}
+
+// average returns the distribution over Bins at 0-based cycle c of a read
+// of n cycles, averaged over the read classes, with each class's factors of
+// the cycle's context in seq (none for a nil seq).
+func (p QualityParams) average(seq []byte, c, n int) []float64 {
+	if c < len(p.Head) {
+		// the measured fractions, normalised (they are rounded)
+		t := slices.Clone(p.Head[c])
+		s := 0.0
+		for _, v := range t {
+			s += v
+		}
+		for i := range t {
+			t[i] /= s
+		}
+		return t
+	}
+	nb := len(p.Bins)
+	var m, ct [MaxBins]float64
+	j := 0
+	p.means(m[:nb-2], c, n, &j)
+	e := 0
+	if seq != nil {
+		e = contextAt(seq, c)
+	}
+	t := make([]float64, nb)
+	w := 0.0
+	for i := range p.Classes {
+		k := &p.Classes[i]
+		f := ones[:nb-2]
+		if seq != nil && k.Context != nil {
+			f = k.Context.at(e)
+		}
+		p.target(ct[:nb], k, m[:nb-2], f)
+		for b := range t {
+			t[b] += float64(k.Weight * ct[b])
+		}
+		w += k.Weight
+	}
+	for b := range t {
+		t[b] /= w
+	}
+	return t
 }
 
 // Target returns the distribution over Bins at 0-based cycle c of a read of
 // n cycles, averaged over the read classes.
-func (p QualityParams) Target(c, n int) [4]float64 {
-	j := 0
-	low, mid := p.means(c, n, &j)
-	var t [4]float64
-	w := 0.0
-	for _, k := range p.Classes {
-		ct := p.classTarget(k, low, mid)
-		for i := range t {
-			t[i] += float64(k.Weight * ct[i])
-		}
-		w += k.Weight
-	}
-	for i := range t {
-		t[i] /= w
-	}
-	return t
-}
+func (p QualityParams) Target(c, n int) []float64 { return p.average(nil, c, n) }
 
 // class returns the index of the class of a uniform u.
 func (p QualityParams) class(u float64) int {
@@ -423,43 +577,36 @@ func (p PairParams) Classes(u float64) (k1, k2 int) {
 	return last, len(p.Joint[last]) - 1
 }
 
-// pick returns the bin of a uniform u under weights w (which sum to 1).
-func pick(w [4]float64, u float64) byte {
+// pick returns the index of a uniform u under weights w (which sum to 1):
+// the last index takes what the others leave.
+func pick(w []float64, u float64) int {
 	acc := 0.0
-	for i, x := range w[:3] {
+	for i, x := range w[:len(w)-1] {
 		acc += x
 		if u < acc {
-			return Bins[i]
+			return i
 		}
 	}
-	return QHigh
+	return len(w) - 1
+}
+
+// headPick returns the index in Bins of a uniform u under the distribution
+// of head cycle c. The last value of nonzero probability takes the rounding
+// of the measured fractions, so a value the run never writes at the cycle
+// (the top bin) is never drawn.
+func (p QualityParams) headPick(c int, u float64) int {
+	h := p.Head[c]
+	last := len(h) - 1
+	for last > 0 && h[last] == 0 {
+		last--
+	}
+	return pick(h[:last+1], u)
 }
 
 // TargetFor returns the distribution over Bins at 0-based cycle c of the
 // read seq (sequencing orientation), averaged over the read classes, with
 // each class's factors of the cycle's context in seq.
-func (p QualityParams) TargetFor(seq []byte, c int) [4]float64 {
-	j := 0
-	low, mid := p.means(c, len(seq), &j)
-	e := contextAt(seq, c)
-	var t [4]float64
-	w := 0.0
-	for _, k := range p.Classes {
-		f := [2]float64{1, 1}
-		if k.Context != nil {
-			f = k.Context.ext[e]
-		}
-		ct := p.contextTarget(k, low, mid, f)
-		for i := range t {
-			t[i] += float64(k.Weight * ct[i])
-		}
-		w += k.Weight
-	}
-	for i := range t {
-		t[i] /= w
-	}
-	return t
-}
+func (p QualityParams) TargetFor(seq []byte, c int) []float64 { return p.average(seq, c, len(seq)) }
 
 // Qualities returns n binned Phred scores (not ASCII) for one read without
 // a sequence (no context factors), drawing one value from r for the read's
@@ -470,10 +617,10 @@ func (p QualityParams) Qualities(r *rand.Rand, n int) []byte {
 
 // QualitiesFor returns binned Phred scores (not ASCII) for the bases seq of
 // one read in sequencing orientation (seq[i] is read at cycle i): the
-// probabilities of Q11 and Q25 at each cycle are those of the read's class
-// times the class's factors of the cycle's context (ReadClass.Context). It
-// draws from r as Qualities does: one value for the read's class and one
-// per cycle.
+// probabilities of the lower bins at each cycle are those of the read's
+// class times the class's factors of the cycle's context
+// (ReadClass.Context). It draws from r as Qualities does: one value for the
+// read's class and one per cycle.
 func (p QualityParams) QualitiesFor(r *rand.Rand, seq []byte) []byte {
 	return p.qualities(r, seq, len(seq), -1)
 }
@@ -496,58 +643,86 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 	if ki < 0 || ki >= len(p.Classes) {
 		ki = p.class(r.Float64())
 	}
-	k := p.Classes[ki]
+	k := &p.Classes[ki]
+	nb := len(p.Bins)
+	nl := nb - 2
+	var m, t [MaxBins]float64
 	j := 0
+	prev := 0 // the index in Bins of the previous cycle's value
+	h := len(p.Head)
 	for c := range q {
-		low, mid := p.means(c, n, &j)
-		f := [2]float64{1, 1}
-		if seq != nil && k.Context != nil {
-			f = k.Context.ext[contextAt(seq, c)]
+		if c < h {
+			// a head cycle: its measured distribution alone (one value
+			// from r, as every cycle)
+			prev = p.headPick(c, float64(r.Float64()))
+			q[c] = p.Bins[prev]
+			continue
 		}
-		t := p.contextTarget(k, low, mid, f)
+		p.means(m[:nl], c, n, &j)
+		f := ones[:nl]
+		if seq != nil && k.Context != nil {
+			f = k.Context.at(contextAt(seq, c))
+		}
+		p.target(t[:nb], k, m[:nl], f)
 		// r.Float64 is inlined as an exact product by 2^-53; the conversion
 		// keeps it from being fused into u - rho below (internal/fmacheck).
 		u := float64(r.Float64())
-		if c == 0 {
-			q[c] = pick(t, u)
+		if c == h {
+			prev = pick(t[:nb], u)
+			q[c] = p.Bins[prev]
 			continue
 		}
-		// Keep a sticky previous bin with probability rho; otherwise draw
-		// from nu(b) = t(b)(1 − rho_b) / (1 − Σ rho t), which leaves the
-		// cycle's distribution at t.
+		// Keep a sticky previous lower bin with probability rho; otherwise
+		// draw from nu(b) = t(b)(1 − rho_b) / (1 − Σ rho t), which leaves
+		// the cycle's distribution at t.
 		rho := 0.0
-		switch q[c-1] {
-		case QLow:
-			rho = p.StickLow
-		case QMid:
-			rho = p.StickMid
+		if prev >= 1 && prev <= nl {
+			rho = p.Stick[prev-1]
 		}
 		if u < rho {
 			q[c] = q[c-1]
 			continue
 		}
 		u = (u - rho) / (1 - rho)
-		z := 1 - float64(p.StickLow*t[1]) - float64(p.StickMid*t[2])
-		t[1] = float64(t[1] * ((1 - p.StickLow) / z))
-		t[2] = float64(t[2] * ((1 - p.StickMid) / z))
+		z := 1.0
+		for b := range nl {
+			z -= float64(p.Stick[b] * t[1+b])
+		}
+		for b := range nl {
+			t[1+b] = float64(t[1+b] * ((1 - p.Stick[b]) / z))
+		}
 		t[0] /= z
-		t[3] /= z
-		q[c] = pick(t, u)
+		t[nl+1] /= z
+		prev = pick(t[:nb], u)
+		q[c] = p.Bins[prev]
 	}
 	return q
+}
+
+// RateCurve is a substitution rate along the read: at 0-based cycle c,
+// Late − (Late − Early)·exp(−c/Tau), at least 0. A negative Tau is a rate
+// that grows ever faster along the read (convex); Late is then not a
+// late-cycle rate but the asymptote towards early cycles.
+type RateCurve struct {
+	Early, Late, Tau float64
+}
+
+// At returns the rate at 0-based cycle c.
+func (r RateCurve) At(c int) float64 {
+	x := float64(c)
+	return max(0, r.Late-float64((r.Late-r.Early)*detmath.Exp(-x/r.Tau)))
 }
 
 // ErrorParams is a substitution model for binned qualities (see the package
 // documentation).
 type ErrorParams struct {
-	// High is the rate of Q37 bases.
-	High float64
-	// Q25 and Q11 rates at cycle c (1-based):
-	// late − (late − early)·exp(−(c−1)/tau), at least 0. A negative tau
-	// is a rate that grows ever faster along the read (convex); late is
-	// then not a late-cycle rate but the asymptote towards early cycles.
-	MidEarly, MidLate, MidTau float64
-	LowEarly, LowLate, LowTau float64
+	// Bins are the quality values of the model (QualityParams.Bins): a
+	// base of quality Bins[0] or lower is a no-call.
+	Bins []byte
+	// Top is the rate of top-bin bases.
+	Top float64
+	// Lower[b] is the rate of lower bin b (Bins[1+b]) along the read.
+	Lower []RateCurve
 	// BaseFactor multiplies the rate of a base (A, C, G, T); it averages to
 	// 1 over the human genome's base composition.
 	BaseFactor [4]float64
@@ -557,19 +732,27 @@ type ErrorParams struct {
 }
 
 // Rate returns the substitution rate of a base with quality q at 0-based
-// cycle c, averaged over bases. Qualities other than the three called bins
-// get their Phred rate 10^(−q/10).
+// cycle c, averaged over bases. Qualities other than the called bins get
+// their Phred rate 10^(−q/10).
 func (e ErrorParams) Rate(q byte, c int) float64 {
-	x := float64(c)
-	switch q {
-	case QHigh:
-		return e.High
-	case QMid:
-		return max(0, e.MidLate-float64((e.MidLate-e.MidEarly)*detmath.Exp(-x/e.MidTau)))
-	case QLow:
-		return max(0, e.LowLate-float64((e.LowLate-e.LowEarly)*detmath.Exp(-x/e.LowTau)))
+	n := len(e.Bins)
+	if n > 0 && q == e.Bins[n-1] {
+		return e.Top
+	}
+	for b := range e.Lower {
+		if q == e.Bins[1+b] {
+			return e.Lower[b].At(c)
+		}
 	}
 	return ErrorProb(q)
+}
+
+// noCall returns the no-call quality of e (Q2 without bins).
+func (e ErrorParams) noCall() byte {
+	if len(e.Bins) == 0 {
+		return QNoCall
+	}
+	return e.Bins[0]
 }
 
 // errorProb[q] is the Phred error probability 10^(−q/10).
@@ -603,14 +786,15 @@ var baseIndex = func() (t [256]int8) {
 const acgt = "ACGT"
 
 // Apply applies substitution errors to seq in place and returns seq and
-// qual: a base with quality QNoCall (or lower) becomes N, and any other
-// A/C/G/T base at index (cycle) i is replaced, with probability
+// qual: a base with the no-call quality (Bins[0]) or lower becomes N, and
+// any other A/C/G/T base at index (cycle) i is replaced, with probability
 // Rate(qual[i], i)·BaseFactor[base], by a base drawn from Matrix. Other
 // bytes (N) are kept. Each non-no-call A/C/G/T base draws one value from r,
 // a substitution one more.
 func (e ErrorParams) Apply(r *rand.Rand, seq, qual []byte) ([]byte, []byte) {
+	nc := e.noCall()
 	for i, b := range seq {
-		if qual[i] <= QNoCall {
+		if qual[i] <= nc {
 			seq[i] = 'N'
 			continue
 		}

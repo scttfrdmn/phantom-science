@@ -36,8 +36,8 @@ var highIndels = illumina.IndelParams{
 	STRDelSize: []float64{1},
 	BgInsSize:  []float64{0.6, 0.3, 0.1},
 	BgDelSize:  []float64{0, 0.7, 0.3},
-	InsQual:    [4]float64{0, 0.3, 0.1, 0.6},
-	DelQual:    [4]float64{0, 0.5, 0.2, 0.3},
+	InsQual:    []float64{0, 0.3, 0.1, 0.6},
+	DelQual:    []float64{0, 0.5, 0.2, 0.3},
 }
 
 // prefixDistance is the edit distance between read and the best-matching

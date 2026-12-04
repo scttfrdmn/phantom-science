@@ -10,24 +10,27 @@ Run with `python3 -I` (no third-party packages). Subcommands:
   context OUTDIR R1.fastq R2.fastq FIT.tsv
       Quality frequencies by called-base sequence context (the two bases
       before, the base and the base after) and 10-cycle block, and the
-      Q11 and Q25 calls by context within each read quality class of
+      calls of each lower bin (Q11 and Q25 on NovaSeq 6000; the bins of
+      FIT.tsv's classes) by context within each read quality class of
       FIT.tsv (written by fit_illumina.py), against their expected numbers
       without a context effect (#35).
 
   pairs OUTDIR R1.fastq R2.fastq FIT.tsv
       How the two mates' read classes go together: the joint distribution
       of read 1's and read 2's quality class (FIT.tsv's per-mate classes),
-      fitted by EM to the pairs' Q11 and Q25 counts with the per-mate class
+      fitted by EM to the pairs' lower-bin counts with the per-mate class
       levels fixed (pair_classes.tsv), and the measured coupling of the
       mates' qualities (pair_summary.tsv, #35).
 
-  structure OUTDIR R1.fastq R2.fastq
+  structure OUTDIR R1.fastq R2.fastq [BINS]
       How the qualities are arranged along the reads (#36): transitions of
       order 1 and 2, by cycle block and by read stratum (the reads' count
-      of Q11 and Q25 bases), run and segment lengths, isolated dips, the
-      kinds of quality change, the excess of low calls at lag k within a
-      stratum, each stratum's per-cycle profile and the spread of the
-      classifier's block-mean features (structure.tsv).
+      of bases below the top bin), run and segment lengths, isolated dips,
+      the kinds of quality change, the excess of low calls at lag k within
+      a stratum, each stratum's per-cycle profile and the spread of the
+      classifier's block-mean features (structure.tsv). BINS are the run's
+      quality values, comma-separated, no-call first and top last
+      (default 2,11,25,37, NovaSeq 6000).
 
   sam OUTDIR < name-grouped SAM (minimap2 output, with --MD)
       Substitution rate per quality and per cycle (primary alignments with
@@ -87,6 +90,18 @@ def fastq_records(path):
             yield s, q
 
 
+def head_length(cyc, top):
+    """The number of leading cycles of cyc (cyc[c][char] = count) at which
+    the top value top is never written (#39): HiSeq X writes no Q42 in
+    cycles 1-5; NovaSeq 6000 has no head (0). The model
+    draws these cycles from their measured distributions (fit_illumina.py
+    head_q<q>), so the read classes and their counts leave them out."""
+    h = 0
+    while h < len(cyc) and not cyc[h].get(top):
+        h += 1
+    return h
+
+
 def fastq_stats(outdir, paths):
     rows_cycle, rows_trans, rows_runs, rows_perread, rows_n, summary = [], [], [], [], [], []
     all_chars, tops = set(), set()
@@ -132,9 +147,12 @@ def fastq_stats(outdir, paths):
                 alphabet[ch] = alphabet.get(ch, 0) + n
         chars = sorted(alphabet)
         top = chars[-1]
+        # the head: the leading cycles at which the top value is never
+        # written (HiSeq X: the first five); the read classes leave them out
+        h = head_length(cyc, top)
         # second pass for per-read low-quality counts (cheap: re-read)
         for _, q in fastq_records(path):
-            k = tuple(sorted((ch, q.count(ch)) for ch in set(q) if ch != top))
+            k = tuple(sorted((ch, q.count(ch, h)) for ch in set(q[h:]) if ch != top))
             lowq[k] = lowq.get(k, 0) + 1
         for c, d in enumerate(cyc):
             tot = sum(d.values())
@@ -196,28 +214,47 @@ CONTEXT_BLOCK = 10
 
 
 def read_classes(fit_path):
-    """Per mate, the read quality classes of fit.tsv: weights, Q11 and Q25
-    multipliers and the expected Q11 and Q25 bases per read."""
+    """The lower bins of fit.tsv's classes (the Phred values q of its
+    class_mult_q<q> parameters, increasing) and per mate its read quality
+    classes, (weight, multiplier of each lower bin), and the expected calls
+    of each lower bin per read."""
     with open(fit_path, encoding="ascii") as f:
         head = f.readline().rstrip("\n").split("\t")
         rows = [dict(zip(head, l.rstrip("\n").split("\t"))) for l in f]
+    lower = sorted({int(r["param"][len("class_mult_q"):]) for r in rows if r["param"].startswith("class_mult_q")})
     out = {}
     for mate in ("1", "2"):
         get = lambda p: {int(r["index"]): float(r["value"]) for r in rows if r["param"] == p and r["mate"] == mate}
-        w, m11, m25 = get("class_weight"), get("class_mult_q11"), get("class_mult_q25")
-        lam = (get("class_lambda_q11")[0], get("class_lambda_q25")[0])
-        out[int(mate)] = [(w[k], m11[k], m25[k]) for k in sorted(w)], lam
+        w, mult = get("class_weight"), [get(f"class_mult_q{q}") for q in lower]
+        lam = tuple(get(f"class_lambda_q{q}")[0] for q in lower)
+        out[int(mate)] = [(w[k],) + tuple(m[k] for m in mult) for k in sorted(w)], lam
+    return lower, out
+
+
+def read_heads(fit_path):
+    """Per mate the head of fit.tsv (head_cycles, 0 if none): the leading
+    cycles the read classes leave out (head_length)."""
+    out = {1: 0, 2: 0}
+    with open(fit_path, encoding="ascii") as f:
+        head = f.readline().rstrip("\n").split("\t")
+        for l in f:
+            r = dict(zip(head, l.rstrip("\n").split("\t")))
+            if r["param"] == "head_cycles":
+                out[int(r["mate"])] = int(float(r["value"]))
     return out
 
 
-def class_posterior(classes, lam, n11, n25):
-    """The posterior probabilities of the read classes for a read with n11
-    Q11 and n25 Q25 bases under the Poisson mixture of fit_illumina.py, and
-    the most probable class."""
+def class_posterior(classes, lam, counts):
+    """The posterior probabilities of the read classes for a read with
+    counts[b] calls in lower bin b under the Poisson mixture of
+    fit_illumina.py, and the most probable class."""
     lp = []
-    for w, m11, m25 in classes:
-        a, b = m11 * lam[0], m25 * lam[1]
-        lp.append(math.log(w) + n11 * math.log(a) - a + n25 * math.log(b) - b)
+    for w, *mult in classes:
+        v = math.log(w)
+        for n, m, l in zip(counts, mult, lam):
+            a = m * l
+            v = v + n * math.log(a) - a
+        lp.append(v)
     mx = max(lp)
     e = [math.exp(v - mx) for v in lp]
     z = sum(e)
@@ -245,43 +282,49 @@ def context_stats(outdir, paths, fit_path):
     (called base, preceding base, GG motifs, by block) is a sum of rows.
 
     context_classes.tsv: one row per mate, read class and context: the
-    bases, the Q11 and Q25 calls, and their expected numbers if the read's
-    calls fell on its cycles in proportion to the mate's per-cycle Q11 and
-    Q25 fractions whatever the context (exp = sum over the read's cycles in
-    that context of n_b f_b(c) / sum_c f_b(c), n_b the read's calls in bin
-    b). A read's class is its most probable class (class_posterior) given
-    its Q11 and Q25 counts. obs/exp is the context's factor within reads of a
-    class; conditioning on the read's own counts removes the class's level.
+    bases, the calls of each lower bin (Q11 and Q25 on NovaSeq), and their
+    expected numbers if the read's calls fell on its cycles in proportion
+    to the mate's per-cycle fractions of the bin whatever the context
+    (exp = sum over the read's cycles in that context of
+    n_b f_b(c) / sum_c f_b(c), n_b the read's calls in bin b). A read's
+    class is its most probable class (class_posterior) given its lower-bin
+    counts. obs/exp is the context's factor within reads of a class;
+    conditioning on the read's own counts removes the class's level. The
+    counts, fractions and contexts are those of the cycles after the head
+    (fit.tsv head_cycles; head_length), which the classes leave out.
 
     class_reads.tsv: per mate, read GC bin (floor(20 GC)) and longest
     homopolymer (capped at HP_CAP), the reads and the sum of their class
     posterior probabilities: P(class | GC, homopolymer).
     """
-    fits = read_classes(fit_path)
+    lower, fits = read_classes(fit_path)
+    heads = read_heads(fit_path)
+    nl = len(lower)
+    low_chars = [chr(33 + q) for q in lower]
+    low_index = {ch: i for i, ch in enumerate(low_chars)}
     marg = {}  # (mate, block, ctx4, qual char) -> count
-    cls = {}  # (mate, class, ctx4) -> [bases, n11, n25, exp11, exp25]
+    cls = {}  # (mate, class, ctx4) -> [bases, n_b..., exp_b...]
     gcs = {}  # (mate, GC bin, homopolymer) -> [reads, posterior sum of each class]
     chars = set()
     maxlen = 0
     for mate, path in enumerate(paths, start=1):
         classes, lam = fits[mate]
-        frac = []  # per cycle: [Q11, Q25] calls
+        h = heads[mate]
+        frac = []  # per cycle: the calls of each lower bin (none in the head)
         for s, q in fastq_records(path):
             while len(frac) < len(q):
-                frac.append([0, 0])
-            for c, ch in enumerate(q):
-                if ch == ",":
-                    frac[c][0] += 1
-                elif ch == ":":
-                    frac[c][1] += 1
+                frac.append([0] * nl)
+            for c in range(h, len(q)):
+                i = low_index.get(q[c])
+                if i is not None:
+                    frac[c][i] += 1
         cache = {}
         for s, q in fastq_records(path):
             L = len(q)
             maxlen = max(maxlen, L)
-            n11, n25 = q.count(","), q.count(":")
-            key = (n11, n25)
+            key = tuple(q.count(ch, h) for ch in low_chars)
             if key not in cache:
-                cache[key] = class_posterior(classes, lam, n11, n25)
+                cache[key] = class_posterior(classes, lam, key)
             post, k = cache[key]
             acgt = sum(s.count(b) for b in "ACGT")
             if acgt:
@@ -292,25 +335,24 @@ def context_stats(outdir, paths, fit_path):
                 g[0] += 1
                 for i, v in enumerate(post):
                     g[1 + i] += v
-            t11 = sum(f[0] for f in frac[:L]) or 1
-            t25 = sum(f[1] for f in frac[:L]) or 1
-            u11, u25 = n11 / t11, n25 / t25
+            u = [key[i] / (sum(f[i] for f in frac[:L]) or 1) for i in range(nl)]
             p = "--" + s + "-"
             for c, ch in enumerate(q):
                 ctx = p[c : c + 4]
                 mk = (mate, c // CONTEXT_BLOCK, ctx, ch)
                 marg[mk] = marg.get(mk, 0) + 1
+                if c < h:
+                    continue
                 ck = (mate, k, ctx)
                 v = cls.get(ck)
                 if v is None:
-                    v = cls[ck] = [0, 0, 0, 0.0, 0.0]
+                    v = cls[ck] = [0] * (1 + nl) + [0.0] * nl
                 v[0] += 1
-                if ch == ",":
-                    v[1] += 1
-                elif ch == ":":
-                    v[2] += 1
-                v[3] += u11 * frac[c][0]
-                v[4] += u25 * frac[c][1]
+                i = low_index.get(ch)
+                if i is not None:
+                    v[1 + i] += 1
+                for i in range(nl):
+                    v[1 + nl + i] += u[i] * frac[c][i]
         chars.update(mk[3] for mk in marg)
     chars = sorted(chars)
     cells = {}
@@ -327,8 +369,8 @@ def context_stats(outdir, paths, fit_path):
     )
     write_tsv(
         os.path.join(outdir, "context_classes.tsv"),
-        ["mate", "class", "prev2", "prev", "base", "next", "bases", "n_Q11", "n_Q25", "exp_Q11", "exp_Q25"],
-        [[m, k, x[0], x[1], x[2], x[3], v[0], v[1], v[2], fmt(v[3]), fmt(v[4])] for (m, k, x), v in sorted(cls.items())],
+        ["mate", "class", "prev2", "prev", "base", "next", "bases"] + [f"n_Q{q}" for q in lower] + [f"exp_Q{q}" for q in lower],
+        [[m, k, x[0], x[1], x[2], x[3]] + v[: 1 + nl] + [fmt(e) for e in v[1 + nl :]] for (m, k, x), v in sorted(cls.items())],
     )
     nk = max(len(v) for v in gcs.values()) - 1
     write_tsv(
@@ -341,45 +383,55 @@ def context_stats(outdir, paths, fit_path):
 # ---------------------------------------------------------------- pairs
 
 PAIR_EM_ITERS = 300
+# The quality characters below Q30 (Phred+33), in increasing order.
+BELOW30 = [chr(33 + q) for q in range(30)]
 
 
 def pair_stats(outdir, paths, fit_path):
     """Joint read classes of the mates (#35).
 
     The classes of each mate (fit_illumina.py, fitted to that mate's reads
-    alone) give every read a likelihood under each class: Poisson Q11 and
-    Q25 counts with means m_kb * lambda_b. The pair's classes (k1, k2) get
-    weights W[k1][k2], fitted by EM to the pairs' four counts with those
+    alone) give every read a likelihood under each class: Poisson counts of
+    each lower bin b with means m_kb * lambda_b. The pair's classes (k1, k2)
+    get weights W[k1][k2], fitted by EM to the pairs' counts with those
     likelihoods fixed, starting from independent mates (w1[k1] w2[k2]).
     pair_classes.tsv holds W (and the log-likelihoods of independent and
     coupled mates); fit_illumina.py rakes it to the per-mate weights.
     pair_summary.tsv holds the measured coupling: the correlation of the
-    mates' Q11 + Q25 + Q2 counts and of their Q11 + Q2 counts (Phred < 20).
+    mates' counts of bases below Q30 and below Q20 (on NovaSeq Q11 + Q25 +
+    Q2 and Q11 + Q2).
     """
-    fits = read_classes(fit_path)
+    lower, fits = read_classes(fit_path)
+    h1, h2 = read_heads(fit_path).values()
+    nl = len(lower)
+    low_chars = [chr(33 + q) for q in lower]
     pairs = {}
     low30, low20 = ([], []), ([], [])
     for (s1, q1), (s2, q2) in zip(fastq_records(paths[0]), fastq_records(paths[1])):
-        k = (q1.count(","), q1.count(":"), q2.count(","), q2.count(":"))
+        k = tuple(q1.count(ch, h1) for ch in low_chars) + tuple(q2.count(ch, h2) for ch in low_chars)
         pairs[k] = pairs.get(k, 0) + 1
         for i, q in enumerate((q1, q2)):
-            n2 = q.count("#")
-            low30[i].append(k[2 * i] + k[2 * i + 1] + n2)
-            low20[i].append(k[2 * i] + n2)
+            low30[i].append(sum(q.count(ch) for ch in BELOW30))
+            low20[i].append(sum(q.count(ch) for ch in BELOW30[:20]))
     rows = []
-    for (a, b, c, d), n in sorted(pairs.items()):
+    for key, n in sorted(pairs.items()):
         ls = []
-        for mate, (x, y) in ((1, (a, b)), (2, (c, d))):
+        for mate, counts in ((1, key[:nl]), (2, key[nl:])):
             classes, lam = fits[mate]
             l = []
-            for _, m11, m25 in classes:
-                u, v = m11 * lam[0], m25 * lam[1]
-                l.append(x * math.log(u) - u + y * math.log(v) - v - math.lgamma(x + 1) - math.lgamma(y + 1))
+            for _, *mult in classes:
+                t = 0.0
+                for x, m, la in zip(counts, mult, lam):
+                    u = m * la
+                    t = t + x * math.log(u) - u
+                for x in counts:
+                    t -= math.lgamma(x + 1)
+                l.append(t)
             mx = max(l)
             ls.append((mx, [math.exp(t - mx) for t in l]))
         rows.append((ls, n))
-    w1 = [w for w, _, _ in fits[1][0]]
-    w2 = [w for w, _, _ in fits[2][0]]
+    w1 = [c[0] for c in fits[1][0]]
+    w2 = [c[0] for c in fits[2][0]]
     K1, K2 = len(w1), len(w2)
     W = [[w1[i] * w2[j] for j in range(K2)] for i in range(K1)]
     tot = sum(n for _, n in rows)
@@ -648,17 +700,19 @@ def sam_stats(outdir, stream):
         ],
     )
 
-    # Sample variants: the Q37 mismatch rate less the Q37 error rate where
-    # mates overlap (variants do not depend on the quality, so this rate is
-    # subtracted from every bin). The concordant non-reference rate in the
-    # overlap is reported too; it comes from short fragments only.
+    # Sample variants: the top bin's (Q37 on NovaSeq 6000) mismatch rate
+    # less its error rate where mates overlap (variants do not depend on the
+    # quality, so this rate is subtracted from every bin). The concordant
+    # non-reference rate in the overlap is reported too; it comes from short
+    # fragments only.
     pos = ov["positions"]
     concordant = ov["concordant_nonref"] / pos if pos else float("nan")
-    a37 = sum(by_q.get((m, 37), [0, 0])[0] for m in (1, 2))
-    k37 = sum(by_q.get((m, 37), [0, 0])[1] for m in (1, 2))
-    ob37 = sum(ov_bases.get((m, 37), 0) for m in (1, 2))
-    oe37 = sum(ov_err.get((m, 37), 0) for m in (1, 2))
-    snp = k37 / a37 - oe37 / ob37 if a37 and ob37 else float("nan")
+    top = max((q for _, q in by_q), default=37)
+    atop = sum(by_q.get((m, top), [0, 0])[0] for m in (1, 2))
+    ktop = sum(by_q.get((m, top), [0, 0])[1] for m in (1, 2))
+    obtop = sum(ov_bases.get((m, top), 0) for m in (1, 2))
+    oetop = sum(ov_err.get((m, top), 0) for m in (1, 2))
+    snp = ktop / atop - oetop / obtop if atop and obtop else float("nan")
     rows = []
     for (m, q) in sorted(by_q):
         a, k = by_q[(m, q)]
@@ -1201,18 +1255,19 @@ def indel_stats(outdir, stream):
 
 # ---------------------------------------------------------------- structure
 
-# Reads are grouped by their number of Q11 and Q25 bases (STRATA, [lo, hi)),
-# a stand-in for the read class that both real and generated reads have.
+# Reads are grouped by their number of lower-bin bases (Q11 and Q25 on
+# NovaSeq 6000; STRATA, [lo, hi)), a stand-in for the read class that both
+# real and generated reads have.
 STRATA = [(0, 1), (1, 5), (5, 10), (10, 20), (20, 40), (40, 80), (80, 10**6)]
 LAGS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50]
-# Run (and non-Q37 segment) length bins, [lo, hi).
+# Run (and below-top segment) length bins, [lo, hi).
 RUN_BINS = [1, 2, 3, 4, 5, 10, 20, 40, 80, 10**6]
 # Cycle blocks of the per-stratum low-call profile (0-based [lo, hi); the
 # last two are the cycles before the final one and the final cycle).
 SHAPE_BLOCKS = [(0, 1), (1, 3), (3, 10), (10, 30), (30, 60), (60, 90), (90, 120), (120, 140)]
 TRANS_BLOCK = 30  # cycle blocks of the transition table
 QUAL_BLOCKS = 10  # the classifier's equal cycle blocks (internal/testing)
-BINS = "#,:F"  # Q2, Q11, Q25, Q37
+NOVASEQ_BINS = "2,11,25,37"  # the default bins of structure_stats
 
 
 def stratum(n):
@@ -1226,30 +1281,32 @@ def bin_label(lo, hi):
     return f"{lo}-{hi - 1}" if hi < 10**6 else f">={lo}"
 
 
-def structure_stats(outdir, paths):
+def structure_stats(outdir, paths, bins=NOVASEQ_BINS):
     """How the qualities of a read set are arranged along the read (#36).
 
-    Writes structure.tsv, one row per statistic: section, mate, key, value.
-    Sections:
+    bins are the run's quality values, comma-separated in increasing order:
+    the no-call, the lower bins (the low calls below) and the top bin (Q2;
+    Q11 and Q25; Q37 on NovaSeq 6000). Writes structure.tsv, one row per
+    statistic: section, mate, key, value. Sections:
       trans1      P(q[c+1] | q[c]) pooled over cycles (key from>to);
-      trans2      P(q[c+2] | q[c], q[c+1]) (key q0q1>q2), for q0, q1 below Q37
-                  or Q37 (second order: is the chain order 1?);
+      trans2      P(q[c+2] | q[c], q[c+1]) (key q0q1>q2), for q0, q1 a lower
+                  bin or the top bin (second order: is the chain order 1?);
       trans_block P(q[c+1] | q[c]) per block of TRANS_BLOCK cycles (key
                   from>to@first-last), low bins only;
       trans_stratum P(q[c+1] | q[c]) within the reads of each stratum (reads
-                  with n Q11 + Q25 bases, STRATA; key from>to@n), low bins;
+                  with n lower-bin bases, STRATA; key from>to@n), low bins;
       runs        maximal runs of one bin per read, by length (key bin@len);
-      segments    maximal runs of bins below Q37 per read, by length, the
-                  share of them ending at the last cycle and their median
-                  start cycle;
-      dips        isolated low calls per read: Q37, x, Q37 (key x);
+      segments    maximal runs of bins below the top bin per read, by
+                  length, the share of them ending at the last cycle and
+                  their median start cycle;
+      dips        isolated low calls per read: top, x, top (key x);
       changes     quality changes per read by type (key from>to), and the
                   mean fraction of adjacent cycles that differ
                   (qual_change_frac, the classifier's feature);
-      changes_per_low  changes per Q11 or Q25 base within each stratum;
+      changes_per_low  changes per lower-bin base within each stratum;
       lag_excess  within each stratum, P(low at c+k | low at c) / P(low at
-                  c+k) for low = Q11 or Q25 (key n@k): 1 for cycles that are
-                  independent given the stratum;
+                  c+k) for low = a lower bin (key n@k): 1 for cycles that
+                  are independent given the stratum;
       shape       within each stratum, the low-call fraction of cycle blocks
                   relative to the stratum's mean (key n@first-last): a
                   common shape for every stratum means the read classes
@@ -1259,6 +1316,12 @@ def structure_stats(outdir, paths):
                   each of QUAL_BLOCKS equal cycle blocks, and of the
                   longest and the final run below Q20 (classifier features).
     """
+    vals = [int(x) for x in bins.split(",")]
+    if len(vals) < 3 or vals != sorted(set(vals)):
+        raise SystemExit(f"structure: bins {bins}: want 3 or more increasing values")
+    BINS = "".join(chr(33 + v) for v in vals)
+    LOW, TOP = BINS[1:-1], BINS[-1]
+    LT = LOW + TOP
     rows = []
     for mate, path in enumerate(paths, start=1):
         reads = 0
@@ -1270,7 +1333,7 @@ def structure_stats(outdir, paths):
         seg_len = {}
         seg_end = {}
         seg_start = {}
-        dips = {",": 0, ":": 0}
+        dips = {ch: 0 for ch in LOW}
         changes = {}
         change_frac = 0.0
         ch_low = {}  # stratum -> [changes, lows]
@@ -1288,7 +1351,7 @@ def structure_stats(outdir, paths):
             reads += 1
             L = len(q)
             maxlen = max(maxlen, L)
-            lows = [c for c, ch in enumerate(q) if ch == "," or ch == ":"]
+            lows = [c for c, ch in enumerate(q) if ch in LOW]
             n = len(lows)
             s = stratum(n)
             nstrat[s] += 1
@@ -1301,7 +1364,7 @@ def structure_stats(outdir, paths):
                 k = a + b
                 t1[k] = t1.get(k, 0) + 1
             for c in range(L - 1):
-                if q[c] in ",:":
+                if q[c] in LOW:
                     k = (c // TRANS_BLOCK, q[c], q[c + 1])
                     tb[k] = tb.get(k, 0) + 1
                     k = (s, q[c], q[c + 1])
@@ -1315,9 +1378,9 @@ def structure_stats(outdir, paths):
                 runs[k] = runs.get(k, 0) + 1
             c = 0
             while c < L:
-                if q[c] != "F":
+                if q[c] != TOP:
                     e = c
-                    while e < L and q[e] != "F":
+                    while e < L and q[e] != TOP:
                         e += 1
                     ln = e - c
                     seg_len[ln] = seg_len.get(ln, 0) + 1
@@ -1328,7 +1391,7 @@ def structure_stats(outdir, paths):
                 else:
                     c += 1
             for a, b, c3 in zip(q, q[1:], q[2:]):
-                if a == "F" and c3 == "F" and b in dips:
+                if a == TOP and c3 == TOP and b in dips:
                     dips[b] += 1
             for a, b in zip(q, q[1:]):
                 if a != b:
@@ -1371,23 +1434,23 @@ def structure_stats(outdir, paths):
             for b in BINS:
                 if tot:
                     add("trans1", f"Q{ord(a) - 33}>Q{ord(b) - 33}", t1.get(a + b, 0) / tot)
-        for a in ",:F":
-            for b in ",:F":
+        for a in LT:
+            for b in LT:
                 tot = sum(t2.get(a + b + x, 0) for x in BINS)
-                for x in ",:F":
+                for x in LT:
                     if tot:
                         add("trans2", f"Q{ord(a) - 33}Q{ord(b) - 33}>Q{ord(x) - 33}", t2.get(a + b + x, 0) / tot)
         for blk in sorted({k[0] for k in tb}):
             lo, hi = blk * TRANS_BLOCK + 1, min((blk + 1) * TRANS_BLOCK, maxlen - 1)
-            for a in ",:":
+            for a in LOW:
                 tot = sum(tb.get((blk, a, b), 0) for b in BINS)
-                for b in ",:F":
+                for b in LT:
                     if tot:
                         add("trans_block", f"Q{ord(a) - 33}>Q{ord(b) - 33}@{lo}-{hi}", tb.get((blk, a, b), 0) / tot)
         for si, (lo, hi) in enumerate(STRATA):
-            for a in ",:":
+            for a in LOW:
                 tot = sum(ts.get((si, a, b), 0) for b in BINS)
-                for b in ",:F":
+                for b in LT:
                     if tot:
                         add("trans_stratum", f"Q{ord(a) - 33}>Q{ord(b) - 33}@{bin_label(lo, hi)}", ts.get((si, a, b), 0) / tot)
         for ch in BINS:
@@ -1454,8 +1517,8 @@ def main(argv):
         sam_stats(outdir, sys.stdin)
     elif cmd == "indels" and len(argv) == 3:
         indel_stats(outdir, sys.stdin)
-    elif cmd == "structure" and len(argv) == 5:
-        structure_stats(outdir, argv[3:5])
+    elif cmd == "structure" and len(argv) in (5, 6):
+        structure_stats(outdir, argv[3:5], *argv[5:])
     else:
         raise SystemExit(__doc__)
 

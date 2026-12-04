@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,8 +18,12 @@ func newRand(seed uint64) *rand.Rand { return rand.New(rand.NewPCG(seed, 0x111))
 // z99 is the two-sided 99 % normal quantile.
 const z99 = 2.5758
 
-func binIndex(q byte) int {
-	for i, b := range Bins {
+// binIndex returns the index of q in the NovaSeq bins, or -1.
+func binIndex(q byte) int { return binIn(NovaSeqBins, q) }
+
+// binIn returns the index of q in bins, or -1.
+func binIn(bins []byte, q byte) int {
+	for i, b := range bins {
 		if q == b {
 			return i
 		}
@@ -38,11 +43,11 @@ func TestDefaultProfile(t *testing.T) {
 	if err != nil || p != &profilePOOLED {
 		t.Fatalf("LookupProfile(\"\") = %v, %v", p, err)
 	}
-	if NovaSeqErrors != profilePOOLED.Errors || &Read1.Classes[0] != &profilePOOLED.Read1.Classes[0] ||
+	if &NovaSeqErrors.Lower[0] != &profilePOOLED.Errors.Lower[0] || &Read1.Classes[0] != &profilePOOLED.Read1.Classes[0] ||
 		&Read2.Classes[0] != &profilePOOLED.Read2.Classes[0] || &NovaSeqPairs.Joint[0] != &profilePOOLED.Pairs.Joint[0] {
 		t.Error("the package's default models are not the default profile's")
 	}
-	if linearErrors != profileDRR276626.Errors {
+	if &linearErrors.Lower[0] != &profileDRR276626.Errors.Lower[0] || linearErrors.Top != profileDRR276626.Errors.Top {
 		t.Error("ApplyErrors is not novaseq6000-drr276626's substitution model")
 	}
 }
@@ -96,63 +101,108 @@ func TestPooledProfile(t *testing.T) {
 	}
 }
 
-// The class weights sum to 1 and the weighted class factors average to 1,
-// so the class mixture has the mean per-cycle fractions (every profile).
+// The class weights sum to 1 and the weighted class factors of each lower
+// bin average to 1, so the class mixture has the mean per-cycle fractions
+// (every profile); the parts of every profile agree on its bins.
 func TestQualityParams_ClassesNormalised(t *testing.T) {
 	for _, pr := range profiles {
+		if err := pr.Validate(); err != nil {
+			t.Errorf("%s: %v", pr.Name, err)
+			continue
+		}
 		testClassesNormalised(t, pr)
 	}
 }
 
 func testClassesNormalised(t *testing.T, pr *Profile) {
 	for mate, p := range []QualityParams{pr.Read1, pr.Read2} {
-		var w, low, mid float64
+		w := 0.0
+		f := make([]float64, len(p.Frac))
 		for _, k := range p.Classes {
 			w += k.Weight
-			low += k.Weight * k.Low
-			mid += k.Weight * k.Mid
-		}
-		for name, v := range map[string]float64{"weights": w, "Q11 factors": low, "Q25 factors": mid} {
-			if math.Abs(v-1) > 1e-4 {
-				t.Errorf("%s read %d: %s sum to %.6f, want 1", pr.Name, mate+1, name, v)
+			for b := range f {
+				f[b] += k.Weight * k.Mult[b]
 			}
 		}
-		if len(p.Low) != len(p.Knots) || len(p.Mid) != len(p.Knots) {
-			t.Errorf("%s read %d: %d knots, %d/%d values", pr.Name, mate+1, len(p.Knots), len(p.Low), len(p.Mid))
+		if math.Abs(w-1) > 1e-4 {
+			t.Errorf("%s read %d: weights sum to %.6f, want 1", pr.Name, mate+1, w)
+		}
+		for b, v := range f {
+			if math.Abs(v-1) > 1e-4 {
+				t.Errorf("%s read %d: Q%d factors average %.6f, want 1", pr.Name, mate+1, p.Bins[1+b], v)
+			}
 		}
 	}
 }
 
-// Only the four NovaSeq values appear, for any read length; the chain
-// reproduces from the seed.
+// Validate rejects parameters whose parts disagree on the bins.
+func TestProfile_ValidateRejects(t *testing.T) {
+	for name, mutate := range map[string]func(p *Profile){
+		"bins not increasing":   func(p *Profile) { p.Read1.Bins = []byte{2, 25, 11, 37} },
+		"no lower bin":          func(p *Profile) { p.Read1.Bins = []byte{2, 37} },
+		"curve missing":         func(p *Profile) { p.Read1.Frac = p.Read1.Frac[:1] },
+		"knot values":           func(p *Profile) { p.Read1.Frac = [][]float64{p.Read1.Frac[0][:2], p.Read1.Frac[1]} },
+		"class factors":         func(p *Profile) { p.Read2.Classes = []ReadClass{{Weight: 1, Mult: []float64{1}}} },
+		"mates' bins differ":    func(p *Profile) { p.Read2.Bins = []byte{2, 11, 26, 37} },
+		"error bins differ":     func(p *Profile) { p.Errors.Bins = []byte{2, 11, 37} },
+		"error curves":          func(p *Profile) { p.Errors.Lower = p.Errors.Lower[:1] },
+		"indel quality weights": func(p *Profile) { p.Indels.InsQual = p.Indels.InsQual[:3] },
+		"run fractions":         func(p *Profile) { p.Stats.FracLower = p.Stats.FracLower[:1] },
+		"head values":           func(p *Profile) { p.Read1.Head = [][]float64{{0, 1}} },
+		"head negative":         func(p *Profile) { p.Read2.Head = [][]float64{{0, 1.5, -0.5, 0}} },
+		"head sum":              func(p *Profile) { p.Read1.Head = [][]float64{{0, 0.5, 0.4, 0}} },
+	} {
+		p := profilePOOLED
+		mutate(&p)
+		if p.Validate() == nil {
+			t.Errorf("%s: Validate accepted it", name)
+		}
+	}
+}
+
+// Each profile writes only its run's measured quality values, for any read
+// length, with and without a sequence, and at a head cycle only the values
+// the run writes there (never the top bin); the chain reproduces from the
+// seed.
 func TestQualities_AlphabetAndDeterminism(t *testing.T) {
-	r := newRand(1)
-	for _, n := range []int{0, 1, 2, 50, 151, 250, 300} {
-		for range 2000 {
-			q := Read2.Qualities(r, n)
-			if len(q) != n {
-				t.Fatalf("n=%d: %d qualities", n, len(q))
-			}
-			for _, v := range q {
-				if binIndex(v) < 0 {
-					t.Fatalf("quality %d is not a NovaSeq value", v)
+	for _, pr := range profiles {
+		r, sr := newRand(1), newRand(2)
+		for _, n := range []int{0, 1, 2, 50, 151, 250, 300} {
+			for range 1000 {
+				for m := 1; m <= 2; m++ {
+					p := pr.Params(m)
+					for _, q := range [][]byte{p.Qualities(r, n), p.QualitiesFor(r, identitySeq(sr, n))} {
+						if len(q) != n {
+							t.Fatalf("%s n=%d: %d qualities", pr.Name, n, len(q))
+						}
+						for c, v := range q {
+							i := binIn(pr.Bins(), v)
+							if i < 0 {
+								t.Fatalf("%s: quality %d is not one of the run's values %v", pr.Name, v, pr.Bins())
+							}
+							if c < len(p.Head) && p.Head[c][i] == 0 {
+								t.Fatalf("%s read %d cycle %d: quality %d, which the run never writes there", pr.Name, m, c+1, v)
+							}
+						}
+					}
 				}
 			}
 		}
-	}
-	if !bytes.Equal(Read1.Qualities(newRand(7), 151), Read1.Qualities(newRand(7), 151)) {
-		t.Error("same seed gave different qualities")
+		if !bytes.Equal(pr.Read1.Qualities(newRand(7), 151), pr.Read1.Qualities(newRand(7), 151)) {
+			t.Errorf("%s: same seed gave different qualities", pr.Name)
+		}
 	}
 }
 
-// genStats are statistics of generated quality strings.
+// genStats are statistics of generated quality strings, bins indexed as in
+// QualityParams.Bins.
 type genStats struct {
 	reads     int
-	perCycle  [][4]int // bin counts per cycle
-	lowCounts []int    // reads by number of bases below Q37
-	from      [4]int   // transitions out of each bin
-	same      [4]int   // transitions into the same bin
-	sum       float64  // sum of Phred values
+	perCycle  [][]int // bin counts per cycle
+	lowCounts []int   // reads by number of bases below the top bin after the head
+	from      []int   // transitions out of each bin
+	same      []int   // transitions into the same bin
+	sum       float64 // sum of Phred values
 }
 
 // generate draws reads quality strings of n cycles: without a sequence
@@ -161,7 +211,12 @@ type genStats struct {
 func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Rand, n int) []byte) genStats {
 	r := newRand(seed)
 	sr := newRand(seed + 1000)
-	s := genStats{reads: reads, perCycle: make([][4]int, n), lowCounts: make([]int, n+1)}
+	nb := len(p.Bins)
+	s := genStats{reads: reads, perCycle: make([][]int, n), lowCounts: make([]int, n+1), from: make([]int, nb), same: make([]int, nb)}
+	for c := range s.perCycle {
+		s.perCycle[c] = make([]int, nb)
+	}
+	top := p.Bins[nb-1]
 	for range reads {
 		var q []byte
 		if bases == nil {
@@ -171,14 +226,14 @@ func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Ran
 		}
 		low := 0
 		for c, v := range q {
-			i := binIndex(v)
+			i := binIn(p.Bins, v)
 			s.perCycle[c][i]++
 			s.sum += float64(v)
-			if v != QHigh {
+			if v != top && c >= len(p.Head) {
 				low++
 			}
 			if c > 0 {
-				j := binIndex(q[c-1])
+				j := binIn(p.Bins, q[c-1])
 				s.from[j]++
 				if j == i {
 					s.same[j]++
@@ -190,30 +245,92 @@ func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Ran
 	return s
 }
 
+// headParams is the default read-2 model with a two-cycle head that never
+// writes the top bin (Q37), as HiSeq X's first cycles never write Q42.
+func headParams() QualityParams {
+	p := Read2
+	p.Head = [][]float64{{0.002, 0.03, 0.968, 0}, {0, 0.02, 0.98, 0}}
+	return p
+}
+
+// The head cycles (#39) are drawn from their measured distributions alone
+// (within 4σ of the binomial error, for any sequence) and never write a
+// value of probability 0 there; the cycles after the head have the model's
+// distribution, the first drawn afresh; the head is part of Validate.
+func TestQualities_Head(t *testing.T) {
+	p := headParams()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	const reads, n = 50000, 151
+	r, sr := newRand(41), newRand(42)
+	counts := make([][]int, n)
+	for c := range counts {
+		counts[c] = make([]int, len(p.Bins))
+	}
+	for range reads {
+		for c, v := range p.QualitiesFor(r, identitySeq(sr, n)) {
+			counts[c][binIn(p.Bins, v)]++
+		}
+	}
+	for c := range n {
+		want := p.Target(c, n)
+		if c < len(p.Head) && counts[c][len(p.Bins)-1] > 0 {
+			t.Errorf("head cycle %d: %d reads with Q%d, which the head never writes", c+1, counts[c][len(p.Bins)-1], p.Bins[len(p.Bins)-1])
+		}
+		for i, w := range want {
+			got := float64(counts[c][i]) / reads
+			if c < len(p.Head) && math.Abs(w-p.Head[c][i]) > 1e-12 {
+				t.Errorf("cycle %d: Target %v, head %v", c+1, want, p.Head[c])
+			}
+			if math.Abs(got-w) > 4*math.Sqrt(w*(1-w)/reads)+0.002 {
+				t.Errorf("cycle %d: P(Q%d) = %.4f, target %.4f", c+1, p.Bins[i], got, w)
+			}
+		}
+	}
+	if !bytes.Equal(p.Qualities(newRand(5), n), p.Qualities(newRand(5), n)) {
+		t.Error("same seed gave different qualities")
+	}
+}
+
 // The generated per-cycle bin frequencies match Target(c, n) within the
 // binomial sampling error, for the measured read length and for longer
 // (extrapolated) reads; the stickiness does not shift the distribution.
 func TestQualities_FrequenciesMatchTarget(t *testing.T) {
 	const reads = 60000
-	for _, tc := range []struct {
+	tcs := []struct {
 		p QualityParams
 		n int
-	}{{Read1, 151}, {Read2, 151}, {Read2, 251}} {
+	}{{Read1, 151}, {Read2, 151}, {Read2, 251}}
+	for _, pr := range profiles {
+		if !slices.Equal(pr.Bins(), NovaSeqBins) {
+			tcs = append(tcs, struct {
+				p QualityParams
+				n int
+			}{pr.Read2, pr.Run.ReadLength})
+		}
+	}
+	for _, tc := range tcs {
 		s := generate(tc.p, 2, reads, tc.n, nil)
 		bad := 0
 		for c := range tc.n {
 			want := tc.p.Target(c, tc.n)
-			for i := 1; i < 4; i++ {
+			sum := 0.0
+			for i := range want {
+				sum += want[i]
+				if i == 0 {
+					continue
+				}
 				got := float64(s.perCycle[c][i]) / reads
-				// 4σ per cell (about 450-750 cells) plus 0.001 for the lag
+				// 4σ per cell (about 450-1500 cells) plus 0.001 for the lag
 				// of the sticky chain behind a moving target.
 				if math.Abs(got-want[i]) > 4*math.Sqrt(want[i]*(1-want[i])/reads)+0.001 {
 					bad++
-					t.Errorf("n=%d cycle %d: P(Q%d) = %.4f, target %.4f", tc.n, c+1, Bins[i], got, want[i])
+					t.Errorf("%v n=%d cycle %d: P(Q%d) = %.4f, target %.4f", tc.p.Bins, tc.n, c+1, tc.p.Bins[i], got, want[i])
 				}
 			}
-			if s := want[0] + want[1] + want[2] + want[3]; math.Abs(s-1) > 1e-12 {
-				t.Errorf("cycle %d: target sums to %v", c+1, s)
+			if math.Abs(sum-1) > 1e-12 {
+				t.Errorf("cycle %d: target sums to %v", c+1, sum)
 			}
 			if bad > 5 {
 				t.FailNow()
@@ -282,8 +399,8 @@ func TestApplyErrors_RateAndSpectrum(t *testing.T) {
 	if got, want := e.Rate(30, 10), ErrorProb(30); got != want {
 		t.Errorf("Q30 rate %v, want Phred %v", got, want)
 	}
-	if got := SubstitutionRate(QHigh, 0); got != e.High {
-		t.Errorf("SubstitutionRate(Q37) = %v, want %v", got, e.High)
+	if got := SubstitutionRate(QHigh, 0); got != e.Top {
+		t.Errorf("SubstitutionRate(Q37) = %v, want %v", got, e.Top)
 	}
 	seq := []byte("ACGTACGN")
 	qual := []byte{2, 2, 37, 37, 2, 37, 37, 37}
