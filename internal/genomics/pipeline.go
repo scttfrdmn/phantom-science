@@ -809,7 +809,14 @@ func (e *Engine) runStart() time.Time {
 // strictly in unit order (moving them into place, or uploading them) and
 // applies the budget: when the budget stops inside unit n, unit n is
 // regenerated with the admitted number of reads and the speculative units
-// after it are discarded. ONT sequencing-summary rows are written per unit
+// after it are discarded. With a bases target, a unit is started only while
+// the bases expected from the committed and running units fall short of it
+// (#44), so a large batch size does not start units the target does not
+// need. When every read (pair) has the same number of bases (fixed-length
+// Illumina reads), that number is exact, and the last unit is started with
+// exactly the reads the target admits, so it is not generated twice. A unit
+// started short on a wrong estimate, which cannot happen for exact counts,
+// is regenerated in full. ONT sequencing-summary rows are written per unit
 // to a part file and concatenated in unit order. Files, summaries and the
 // manifest are therefore the same for any number of workers.
 
@@ -1171,6 +1178,11 @@ func (e *Engine) generateUnit(unit, reads int, abort *atomic.Bool) unitResult {
 		}
 		if i == 0 {
 			res.pairs = lens
+			root := e
+			for root.parent != nil {
+				root = root.parent
+			}
+			root.unitReads.Add(int64(len(lens)))
 		} else {
 			for j := range min(len(lens), len(res.pairs)) {
 				res.pairs[j] += lens[j]
@@ -1180,6 +1192,36 @@ func (e *Engine) generateUnit(unit, reads int, abort *atomic.Bool) unitResult {
 	res.err = closeObserver(obs)
 	res.elapsed = time.Since(start)
 	return res
+}
+
+// pairBasesEstimate returns the bases expected per read (pair) of a bases
+// target, and whether every read (pair) has exactly that many: fixed-length
+// reads other than ONT's, whose error-model indels change the length. For
+// other reads it is the mean of 4,096 lengths drawn from the read-length
+// distribution on a stream of its own, so it does not change the output.
+func (e *Engine) pairBasesEstimate() (int64, bool) {
+	root := e
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root.estimateOverride > 0 { // tests: a wrong estimate must not change the output
+		return root.estimateOverride, true
+	}
+	mates := int64(len(e.mates()))
+	if e.fixedLengthReads() && !e.isONT() {
+		return mates * int64(max(e.config.ReadLength, 1)), true
+	}
+	sample, err := e.lengthSampler()
+	if err != nil {
+		return mates * int64(max(e.config.ReadLength, 1)), false
+	}
+	r := newStream(e.seed, estimateStream)
+	const n = 4096
+	var sum int64
+	for range n {
+		sum += int64(sample(r))
+	}
+	return max(1, sum*mates/n), false
 }
 
 // discardUnit removes a unit's spooled files.
@@ -1217,6 +1259,11 @@ func (e *Engine) runFlowCell(fc *Engine, k int, rel string, dest destination, m 
 	results := make(chan unitResult, workers)
 	pending := map[int]unitResult{}
 	inflight, next, commit := 0, 1, 1
+	// expected holds the bases expected from each started, uncommitted
+	// unit, and ahead their sum (bases target only).
+	perRead, exact := fc.pairBasesEstimate()
+	expected := map[int]int64{}
+	var ahead int64
 	done := !p.has(1)
 	defer func() {
 		abort.Store(true)
@@ -1230,6 +1277,17 @@ func (e *Engine) runFlowCell(fc *Engine, k int, rel string, dest destination, m 
 	for {
 		for !done && inflight < workers && p.has(next) && next-commit < 2*workers {
 			unit, reads := next, p.reads(next)
+			if p.bases > 0 {
+				need := p.bases - b.bases - ahead
+				if need <= 0 {
+					break // the started units are expected to meet the target
+				}
+				if want := (need + perRead - 1) / perRead; exact && want < int64(reads) {
+					reads = int(want) // the last unit, cut to the reads the target admits
+				}
+				expected[unit] = int64(reads) * perRead
+				ahead += expected[unit]
+			}
 			go func() { results <- fc.generateUnit(unit, reads, &abort) }()
 			next++
 			inflight++
@@ -1246,13 +1304,30 @@ func (e *Engine) runFlowCell(fc *Engine, k int, rel string, dest destination, m 
 				break
 			}
 			delete(pending, commit)
+			ahead -= expected[commit]
+			delete(expected, commit)
 			if r.err != nil {
 				discardUnit(r)
 				return r.err
 			}
+			before := *b
 			cut := 0
 			for cut < len(r.pairs) && b.admit(r.pairs[cut]) {
 				cut++
+			}
+			if full := p.reads(commit); cut == len(r.pairs) && cut < full && b.bases < p.bases && !b.capped {
+				// Started short on an estimate the reads did not meet:
+				// the unit is not the last, so it is written in full.
+				discardUnit(r)
+				*b = before
+				if r = fc.generateUnit(commit, full, nil); r.err != nil {
+					discardUnit(r)
+					return r.err
+				}
+				cut = 0
+				for cut < len(r.pairs) && b.admit(r.pairs[cut]) {
+					cut++
+				}
 			}
 			if cut < len(r.pairs) {
 				done = true

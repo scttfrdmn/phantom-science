@@ -22,7 +22,10 @@ import (
 // reserved for engine-internal use.
 const (
 	rawStream uint64 = 1 << 63 // GenerateRawSequence
-	pairMate         = 3       // mate slot of a batch's pair stream
+	// estimateStream draws read lengths for the bases-per-read estimate of
+	// a bases target (pairBasesEstimate); it never reaches the output.
+	estimateStream = rawStream | 2
+	pairMate       = 3 // mate slot of a batch's pair stream
 )
 
 // flowCellTag separates flow-cell seed derivation from every other use of

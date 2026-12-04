@@ -71,6 +71,12 @@ type Engine struct {
 	// every variant its AF, because overlapping variants' AFs sum to more
 	// than 1 (in the run's engine; see countUnmetDraws, variant_draw.go).
 	unmetDraws atomic.Int64
+	// unitReads counts the reads (pairs) generated into units, kept or
+	// not (in the run's engine), to measure work thrown away (#44).
+	unitReads atomic.Int64
+	// estimateOverride, when positive, replaces the bases-per-read estimate
+	// of a bases target as if exact (tests only).
+	estimateOverride int64
 
 	// variants are the variants of variants_path, shared read-only by every
 	// stream, and variantsInput the VCF as the manifest records it;

@@ -640,3 +640,95 @@ func TestS3_UploadsMatchManifestAndLocal(t *testing.T) {
 		t.Errorf("GeneratedFiles %v", gf)
 	}
 }
+
+// A bases target with a large batch size and many workers generates only
+// the reads it writes (#44): fixed-length Illumina reads have an exact
+// number of bases, so no unit past the target is started and the last unit
+// is started with exactly the reads it admits, also with indel errors and
+// variants that change the fragment. Variable-length ONT reads, whose
+// bases are estimated, waste at most about one batch.
+func TestScale_BasesTargetGeneratesWhatItWrites(t *testing.T) {
+	written := func(t *testing.T, e *Engine) int64 {
+		var n int64
+		for _, o := range e.Manifest().Outputs {
+			if o.Role == manifest.RoleFASTQ {
+				n += o.Reads
+			}
+		}
+		return n / int64(len(e.mates()))
+	}
+	ref := writeTestReference(t)
+	cases := map[string]struct {
+		config func(dir string) types.SequencerConfig
+		slack  func(c types.SequencerConfig) int64
+	}{
+		"illumina": {func(dir string) types.SequencerConfig {
+			c := binnedConfig(dir)
+			c.ReadsPerBatch, c.TotalBatches = 500, 0
+			c.TotalBases = 500 * 300 * 2.5
+			return c
+		}, func(types.SequencerConfig) int64 { return 0 }},
+		"illumina reference, indel errors, variants": {func(dir string) types.SequencerConfig {
+			c := refConfig(t, ref)
+			c.OutputDir = dir
+			c.ReferenceRegion = "chr2:2001-4000"
+			c.Illumina.Errors = types.IlluminaErrorsQuality
+			c.VariantsPath = writeVCF(t, siteVariants(ref))
+			c.ReadsPerBatch, c.TotalBatches = 400, 0
+			c.TotalBases = 400 * 200 * 3.3
+			return c
+		}, func(types.SequencerConfig) int64 { return 0 }},
+		"ont": {func(dir string) types.SequencerConfig {
+			c := scaleONTConfig(dir)
+			c.ReadsPerBatch = 40
+			c.TotalBases = 40 * 700 * 4.5
+			return c
+		}, func(c types.SequencerConfig) int64 { return 2 * int64(c.ReadsPerBatch) }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := tc.config(t.TempDir())
+			c.Workers = 8
+			_, e := runTree(t, c)
+			got, want := e.unitReads.Load(), written(t, e)
+			if want == 0 || got > want+tc.slack(c) {
+				t.Errorf("generated %d reads (pairs) for %d written; at most %d may be thrown away", got, want, tc.slack(c))
+			}
+			t.Logf("generated %d, written %d", got, want)
+		})
+	}
+}
+
+// A wrong bases-per-read estimate changes only the work, never the output:
+// too high starts the last unit short, which is then regenerated in full;
+// too low starts it long, which is then cut.
+func TestScale_BasesTargetWrongEstimateSameOutput(t *testing.T) {
+	c := binnedConfig(t.TempDir())
+	c.ReadsPerBatch, c.TotalBatches, c.Workers = 500, 0, 4
+	c.TotalBases = 500 * 300 * 2.5
+	want, e := runTree(t, c)
+	if e.unitReads.Load() != 1250 {
+		t.Fatalf("exact estimate: generated %d pairs, want 1250", e.unitReads.Load())
+	}
+	for _, est := range []int64{400, 200} {
+		c.OutputDir = t.TempDir()
+		e := NewEngine(c)
+		e.estimateOverride = est
+		if err := e.Generate(); err != nil {
+			t.Fatal(err)
+		}
+		got := outputTree(t, c.OutputDir)
+		if len(got) != len(want) {
+			t.Fatalf("estimate %d: %d files, want %d", est, len(got), len(want))
+		}
+		for name, data := range want {
+			if !bytes.Equal(data, got[name]) {
+				t.Errorf("estimate %d: %s differs", est, name)
+			}
+		}
+		if e.unitReads.Load() <= 1250 {
+			t.Errorf("estimate %d: generated %d pairs; the wrong estimate should have cost a regeneration", est, e.unitReads.Load())
+		}
+		e.Close()
+	}
+}

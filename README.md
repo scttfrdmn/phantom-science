@@ -274,8 +274,10 @@ works; prefer the subcommands.
   - **Size:** each base writes 2.36 B of FASTQ (0.50 B gzipped) plus 0.21 B of
     `truth.tsv`. At 30× that is about 208 GB of FASTQ (44 GB gzipped) and 18 GB
     of `truth.tsv`.
-  - **Batch size:** keep `reads_per_batch` at 200,000; larger batches cost more
-    CPU (1,000,000: +45 %; 5,000,000: 3.7×; #44).
+  - **Batch size:** keep `reads_per_batch` at 200,000. CPU no longer depends
+    on it (#44: 3.02 Gbases gzipped took 221 s of CPU at 200,000 and 210 s at
+    5,000,000), but each batch is written by one worker, so larger batches
+    leave workers idle (41 s against 156 s on the same run).
 
   **With `--variants`** the result is a population mixture, not an individual:
   each record is planted at its AF, drawn per fragment independently of the
