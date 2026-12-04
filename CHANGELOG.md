@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Head cycles in the binned model (#39): `QualityParams.Head` draws a run's leading cycles from their measured distributions where the run never writes its top value (HiSeq X Ten: no Q42 in cycles 1–5), and indel errors keep those cycles' qualities. No shipped profile has a head.
+- HiSeq X Ten measurements (#39), not shipped as profiles. Three HGDP PRJEB6463 runs (ERR1289419, ERR1407995, ERR1344066; RTA 2.7.1, Q0/7/11/22/27/32/37/42) were fitted singly and pooled, and four runs were never fitted. Classifier scores and calibration statistics are in `results/heldout-hiseqx/`, and indel-error rates where mates overlap in `results/indels-hiseqx/` (pool of 3,000,000 pairs: insertions 5.4e-6 (3.1–8.8e-6), deletions 6.8e-6 (4.1–10.4e-6) per base). No profile reproduced its own run (own-run pair classifier 0.858–0.890, against 0.551–0.583 for the NovaSeq profiles), and the pooled profile scored 0.872–0.930 against the held-out runs (real runs against each other: 0.572–0.766), so none is offered.
+- README: a whole-genome recipe at a chosen depth (bases per depth for GRCh38 and CHM13, measured time, output size and memory), the cost of `--variants` with a population panel, and a two-haplotype workaround for diploid individuals (#39).
+
+### Changed
+- The binned Illumina quality model takes any run's binned values (#39). `QualityParams.Bins` lists them (no-call first, top last, K lower bins between, up to 64 values), and every per-bin parameter exists once per lower bin: per-cycle curves, final-cycle factors, stickiness, class multipliers, context factors, substitution-rate curves and indel-error qualities. NovaSeq 6000 is K = 2 (Q2, Q11, Q25, Q37), and its output is byte-identical: the parameter and output digests pinned before the change, the linear model's pin and the cross-architecture goldens pass unchanged, and refitting the four NovaSeq profiles from their committed results gives identical files.
+- `illumina_calibrate.sh`, `illumina_heldout.sh` and `illumina_indels.sh` take the instrument (`INSTRUMENT`) and accept any binned run (3 to `MAX_BINS` values, default 8). With `SAMPLING=cram` they take the pairs from 500 windows over chr1–22 of the run's submitted CRAM (`illumina_sample_cram.sh`), for archives such as HGDP's whose FASTQ are in coordinate order (#39).
+
+### Fixed
+- `fit_illumina.py` fitted no read classes for runs whose reads are mostly lower-bin calls, such as HiSeq X read 2 (#39). The top class of the initial grid got no read, and a class with no call in a rare bin got a multiplier of 0 and a log of zero. The fit now restarts with the grid topped at the largest multiplier a read has, and floors multipliers at 1e-300. NovaSeq fits are unchanged.
+- README: the whole GRCh38 primary assembly takes about 6.3 GB of resident memory, not about 3 GB (#39).
+
 ## [0.16.0] - 2026-12-03
 
 ### Security

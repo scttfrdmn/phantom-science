@@ -133,6 +133,70 @@ count correlation 0.56 in the pooled reads, against 0.37–0.58 in the fitted
 runs and 0.59–0.62 in the held-out runs); its inserts (lognormal 465 ± 140) are the
 pooled libraries', larger than the held-out runs'.
 
+**HiSeq X Ten (#39): measured, not shipped.** The binned model takes any
+run's binned values (`QualityParams.Bins`: the no-call, K lower bins, the top
+value); NovaSeq 6000 is K = 2 and its output is byte-identical to before.
+
+**Runs.** Three HGDP runs were fitted singly and pooled: ERR1289419,
+ERR1407995 and ERR1344066 (PRJEB6463, Wellcome Sanger Institute, HiSeq X Ten,
+PCR-free, 2×151, HCS 3.3.39 / RTA 2.7.1). Each gave 200,000 pairs from 500
+windows over chr1–22 of its submitted CRAM; HGDP's ENA FASTQ are in coordinate
+order. Four runs were never fitted: ERR1451383, ERR1252291, ERR1305579 and
+ERR1349880.
+
+**Quality values.** These runs write Q0, 7, 11, 22, 27, 32, 37 and 42 (Q42 is
+76–84 % of read-1 calls), and never write Q42 in cycles 1–5; the model draws
+those cycles from their measured distributions (`QualityParams.Head`). Other
+HiSeq X software writes other values: RTA 2.7.6 writes Q0/8/12/22/27/32/37/41,
+and RTA 2.2.1 writes Q0/12/22/27/32/37/41.
+
+Pair classifier, profile × run (`results/heldout-hiseqx/profile_matrix.tsv`;
+own run in bold):
+
+| Profile | ERR1289419 | ERR1407995 | ERR1344066 | ERR1451383 | ERR1252291 | ERR1305579 | ERR1349880 |
+|---|---|---|---|---|---|---|---|
+| hiseqx-err1289419 | **0.864** | 0.852 | 0.907 | 0.919 | 0.875 | 0.894 | 0.933 |
+| hiseqx-err1407995 | 0.881 | **0.858** | 0.923 | 0.936 | 0.888 | 0.913 | 0.947 |
+| hiseqx-err1344066 | 0.857 | 0.852 | **0.890** | 0.900 | 0.868 | 0.883 | 0.917 |
+| hiseqx-pooled | **0.863** | **0.846** | **0.903** | 0.916 | 0.872 | 0.893 | 0.930 |
+
+Real run vs real run: 0.572–0.766, median 0.639.
+
+**Verdict: no profile is accepted.**
+- Against their own runs the profiles score 0.858–0.890 (NovaSeq profiles:
+  0.551–0.583).
+- Against the held-out runs the pooled profile's medians are 0.754 (read-1
+  quality), 0.863 (read-2 quality) and 0.905 (pair), outside the real-run
+  spread (0.610, 0.588, 0.639).
+
+**What separates generated from real.** Mean quality and the Q30 fraction
+match. The read classes multiply per-cycle lower-bin curves and are capped at
+0.98. HiSeq X read 2 is 40–82 % lower-bin calls in late cycles, so the classes
+saturate:
+- ERR1407995 read 2, cycles 121–150: 0.530 vs 0.606 measured; cycle 151: 0.572
+  vs 0.821.
+- Q<20 runs at the end of read 2: 0.289 vs 0.767.
+- Generated qualities change more often along the read (read 2: 0.428 vs
+  0.387).
+
+**Measurement build.** The scores were measured with the profiles registered
+and output allowed above Q41; neither change is in the repository
+(`results/heldout-hiseqx/run.tsv`).
+
+**Indel errors where mates overlap** (`results/indels-hiseqx/`, 1,000,000
+pairs per run). Only 0.9–2.8 % of pairs overlap, because the inserts are long.
+The pool of 3,000,000 pairs (51,926 overlapping) has:
+- insertions 5.4e-6 per base (95 % 3.1–8.8e-6, 16 events);
+- deletions 6.8e-6 per base (95 % 4.1–10.4e-6, 20 events).
+
+Within its wide intervals this matches the NovaSeq pool.
+
+**Limitations.**
+- One centre and one project, all from 2015–2016.
+- The held-out runs use the same software as the fitted ones.
+
+The model changes needed to fit these runs are listed in #39.
+
 **Indel errors (#30).** Measured where the two mates of a proper pair
 overlap: an indel in one mate only, after left-normalisation, is a sequencing
 error (`scripts/acceptance/illumina_indels.sh`). Alignment artefacts (mates

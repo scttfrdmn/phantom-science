@@ -71,7 +71,9 @@ on `main` but not in a tagged release yet.
   leaves them out (byte-identical to the output before indel errors). It is
   not validated beyond 151 cycles
   or for other instruments (MiSeq writes unbinned qualities; NovaSeq X uses other
-  values). `illumina.quality_model: linear`
+  values). The model takes any run's binned values (since 0.17.0), but HiSeq X
+  Ten profiles fitted to HGDP runs did not reproduce their runs and are not
+  shipped (#39; `docs/SCIENTIFIC_VALIDATION.md`). `illumina.quality_model: linear`
   restores the old ramp (`base_quality` minus `quality_decay` per base, no
   errors). The `sequencer_model`, `flow_cell_type` and `q30_percentage` config
   fields do not change the output.
@@ -211,8 +213,9 @@ works; prefer the subcommands.
   by path.
 - **Reference genome:** `--reference genome.fa [--region chr:start-end]`
   samples reads from an uncompressed FASTA (a samtools `.fai` is used when
-  present; gzip is rejected). Only the region is loaded; a whole GRCh38 takes
-  about 3 GB of memory, so use `--region` for small runs. File output writes a
+  present; gzip is rejected). Only the region is loaded; the whole GRCh38
+  primary assembly takes about 6.3 GB of resident memory (4.2 GB with
+  `GOMEMLIMIT=4GiB`), so use `--region` for small runs. File output writes a
   `<name>.truth.tsv` per batch (read name, contig, 0-based start, strand,
   fragment length), listed in the manifest. Positioned `--variants` are
   applied in reference coordinates; a REF that does not match the reference is
@@ -244,6 +247,59 @@ works; prefer the subcommands.
   read equals the reference plus its recorded alleles, and ALT fractions are
   within 0.7σ of the VCF's AF. `--sample-id` adds `RG:Z:<id>` to each header
   (for `bwa mem -C`).
+- **Whole-genome runs at a chosen depth:** set `--total-bases` to depth × the
+  reference's ACGT length:
+
+  | Reference | 30× | 35× | 40× | 45× |
+  |---|---|---|---|---|
+  | GRCh38 primary (2,937,639,113) | 88.1G | 102.8G | 117.5G | 132.2G |
+  | T2T-CHM13v2.0 (3,117,292,070) | 93.5G | 109.1G | 124.7G | 140.3G |
+
+  ```bash
+  echo '{"sample_name":"wgs","lane":1,"read_length":151,"reads_per_batch":200000,"paired_end":true}' > wgs.json
+  samtools faidx GRCh38.primary.fa
+  GOMEMLIMIT=6GiB phantom-science generate --config wgs.json --reference GRCh38.primary.fa \
+      --total-bases 88.1G --compress gzip --workers 8 --seed 1 --output wgs30x
+  ```
+
+  Measured with 8 workers on an M-series Mac writing to a USB disk (#39). The
+  whole-genome figures are extrapolated from chr22:
+  - **Time:** 3.02 Gbases took 37.8 s plain and 82.7 s gzipped, so GRCh38 at
+    30× takes about 18 min plain or 40 min gzipped (45×: 28 / 60 min).
+  - **Size:** each base writes 2.36 B of FASTQ (0.50 B gzipped) plus 0.21 B of
+    `truth.tsv`. At 30× that is about 208 GB of FASTQ (44 GB gzipped) and 18 GB
+    of `truth.tsv`.
+  - **Batch size:** keep `reads_per_batch` at 200,000; larger batches cost more
+    CPU (1,000,000: +45 %; 5,000,000: 3.7×; #44).
+
+  **With `--variants`** the result is a population mixture, not an individual:
+  each record is planted at its AF, independently per fragment.
+  - **Prepare the panel:** `bcftools view -G -v snps,indels panel.vcf.gz |
+    bcftools annotate -x '^INFO/AF' -Oz -o af.vcf.gz`. Without
+    `-v snps,indels`, symbolic SV alleles are written into reads (#40), and
+    genotype columns cost about 30 KB of memory per record.
+  - **Cost:** on chr22:20–23 Mb at 30× (89,100 records) the run took 11.3 s
+    against 6.1 s without variants, about 520 B of memory per record. It wrote
+    a 346 MB `variants.tsv`, larger than the FASTQ. A whole-genome panel would
+    need about 45 GB of memory and about 340 GB of `variants.tsv` at 30×;
+    `-i 'INFO/AF>=0.01'` keeps 22 % of records.
+  - **Not planted (#41):** a second record at one position, and a record inside
+    a longer REF drawn first.
+
+  **Diploid individuals:** genotypes are not read (#42). Build the two
+  haplotypes and use them as one reference:
+  1. `bcftools view -s SAMPLE -c 1 panel.vcf.gz | bcftools view -v snps,indels`
+  2. `bcftools consensus -H 1` and `-H 2` (with `--chain hapN.chain`).
+  3. Rename the contigs `_hap1` and `_hap2`, concatenate them, and run
+     `samtools faidx`.
+  4. Generate with depth × haploid length × 2 (GRCh38 at 30×: 176.3G).
+
+  Measured on HG00096 (180 Mbases): reads split evenly between the haplotypes
+  (298,084 / 297,943 fragments). Caveats:
+  - `truth.tsv` is in haplotype coordinates; use the chain files to map back.
+  - For males keep one X/Y copy outside the PARs (not tested).
+  - Memory for a whole diploid genome is about 12.6 GB (8 GB with `GOMEMLIMIT`,
+    extrapolated).
 
 ### Nanopore options (since 0.8.0)
 
