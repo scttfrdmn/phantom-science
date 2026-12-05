@@ -1,0 +1,53 @@
+E2E measurements: 1 platform(s), base seed 1, 33.3s
+Generated bases: reference /Users/scttfrdmn/.xtmp/ps36/hg38.primary.fa
+Illumina profile: novaseq6000-pooled
+Illumina channels: none
+
+READS (computed from the generated FASTQ)
+----------------------------------------------------------------------------------------------------
+Platform                   Reads       Bases   MeanLen  MinLen  MaxLen     N50   MeanQ     GC
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000       1000      150000     150.0     150     150     150   35.32 0.4122
+
+REAL VERSUS GENERATED (/Users/scttfrdmn/.xtmp/ps36/reads/DRR276626_1.fastq + /Users/scttfrdmn/.xtmp/ps36/reads/DRR276626_2.fastq; generated from reference /Users/scttfrdmn/.xtmp/ps36/hg38.primary.fa)
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000: 200000 real pairs (mean Q 36.22, GC 0.4144), 200000 generated (mean Q 35.35, GC 0.4095, 151 bp)
+  read 2: real mean Q 36.08, GC 0.4150; generated mean Q 34.97, GC 0.4094
+  Read Features  Classifier                Holdout       Real vs real        Holdout  Real vs generated
+  1    sequence  multinomial naive Bayes    100000   0.4984 ±  0.0063  PASS   200000   0.5143 ±  0.0045
+  1    quality   logistic regression        100000   0.4982 ±  0.0063  PASS   200000   0.6605 ±  0.0045
+  1    combined  stacked NB score + LR      100000   0.4986 ±  0.0063  PASS   200000   0.6595 ±  0.0045
+  2    sequence  multinomial naive Bayes    100000   0.5016 ±  0.0063  PASS   200000   0.5158 ±  0.0045
+  2    quality   logistic regression        100000   0.5005 ±  0.0063  PASS   200000   0.6700 ±  0.0045
+  2    combined  stacked NB score + LR      100000   0.5015 ±  0.0063  PASS   200000   0.6687 ±  0.0045
+  pair pair      logistic regression        100000   0.5008 ±  0.0063  PASS   200000   0.6924 ±  0.0045
+  Features separating real (a) from generated (b), by effect size (b−a)/SD on the training reads:
+    1    sequence  TGGA                               real    0.00559  generated    0.00499  d  -0.072
+    1    sequence  ATTC                               real    0.00536  generated    0.00478  d  -0.068
+    1    sequence  GGAA                               real    0.00564  generated    0.00508  d  -0.066
+    1    sequence  TCCA                               real    0.00559  generated    0.00504  d  -0.066
+    1    sequence  ATGG                               real    0.00482  generated    0.00435  d  -0.063
+    1    quality   sd_qual                            real    2.61780  generated    4.23535  d  +0.628
+    1    quality   qual_change_frac                   real    0.07411  generated    0.14865  d  +0.601
+    1    quality   qual_frac_Q25                      real    0.02991  generated    0.05540  d  +0.581
+    1    quality   qual_frac_Q37                      real    0.95395  generated    0.90639  d  -0.498
+    1    quality   mean_qual_A                        real   36.16859  generated   35.25331  d  -0.470
+    2    sequence  TGGA                               real    0.00570  generated    0.00500  d  -0.082
+    2    sequence  GGGG                               real    0.00513  generated    0.00308  d  -0.080
+    2    sequence  GAAT                               real    0.00537  generated    0.00478  d  -0.069
+    2    sequence  ATGG                               real    0.00490  generated    0.00440  d  -0.065
+    2    sequence  ATTC                               real    0.00531  generated    0.00476  d  -0.065
+    2    quality   sd_qual                            real    2.90257  generated    4.64153  d  +0.662
+    2    quality   qual_change_frac                   real    0.08277  generated    0.16736  d  +0.656
+    2    quality   qual_frac_Q25                      real    0.03287  generated    0.06089  d  +0.641
+    2    quality   lowq_runs_per_100bp(Q<20)          real    1.39390  generated    3.63689  d  +0.511
+    2    quality   qual_frac_Q37                      real    0.94707  generated    0.88883  d  -0.508
+    pair pair      r2:sd_qual                         real    2.90257  generated    4.64153  d  +0.662
+    pair pair      r2:qual_change_frac                real    0.08277  generated    0.16736  d  +0.656
+    pair pair      r2:qual_frac_Q25                   real    0.03287  generated    0.06089  d  +0.641
+    pair pair      r1:sd_qual                         real    2.61780  generated    4.23535  d  +0.628
+    pair pair      r1:qual_change_frac                real    0.07411  generated    0.14865  d  +0.601
+
+Failures: 0
+wrote /Users/scttfrdmn/.xtmp/ps36/e2e/novaseq6000-pooled_DRR276626_none/e2e_results.json
+wrote /Users/scttfrdmn/.xtmp/ps36/e2e/novaseq6000-pooled_DRR276626_none/e2e_summary.csv

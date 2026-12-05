@@ -22,7 +22,10 @@ import (
 // seeds: qualities with and without sequence, for every class, the
 // per-cycle targets, substitutions, error rates, mate classes and indel
 // errors with their qualities. The pins were taken on v0.16.0, before the
-// generalisation.
+// generalisation. Both leave out the reads' channel effects (#36), as
+// illumina.channels none does (withoutChannels), so that model stays
+// v0.16.0's; channelDigest pins the channel effects and what the model
+// draws with them (channelWant, taken when they were introduced).
 var identityWant = map[string][2]string{
 	"novaseq6000-pooled": {"9baa2b388cf1deae72902782c5dc35c04bbf24105a1a84bd35c8b6560b8d4bd0",
 		"e544635bff99e7b3e4946db65d5bdd528cf40a6ddcd4b2fe613a472d0e71682d"},
@@ -32,6 +35,14 @@ var identityWant = map[string][2]string{
 		"6e03f18c88acdf543b913e33046ba4e2f8cef431b634a73d153f521662e1ae50"},
 	"novaseq6000-err15600747": {"bb6b08de5f5afd2af0b34b140df206f694a4501f49594cc5c74e40697da57da9",
 		"08eb973c530d7186022e2d45f7af59e119f6f1763f7e95e092484cc96a22fa85"},
+}
+
+// channelWant pins channelDigest, per profile.
+var channelWant = map[string]string{
+	"novaseq6000-pooled":      "5218d6bd66a721afa439cdeecc076f2877145f85a701fdc12a6ef90adec35fd4",
+	"novaseq6000-drr394916":   "a95fc90edbc98192cd60335c6e4c91f22097a1e725377354715a2fc5a2fe4ca6",
+	"novaseq6000-drr276626":   "65200b5f91762a3aa980592f6760b983402f42c09a605003b4ff8e3cf93b3a81",
+	"novaseq6000-err15600747": "a4a092ad35e9a80700639799010b3070e18066e03131a4dbfa500469358e0811",
 }
 
 // linearWant pins the linear model's substitutions (ApplyErrors,
@@ -240,6 +251,60 @@ func outputDigest(p *Profile) string {
 	return d.sum()
 }
 
+// withoutChannels returns p without its reads' channel effects (#36), the
+// model illumina.channels none gives.
+func withoutChannels(p *Profile) *Profile {
+	q := *p
+	q.Read1, q.Read2 = p.Read1.WithoutChannels(), p.Read2.WithoutChannels()
+	q.Pairs.ChannelCorr = 0
+	return &q
+}
+
+// channelDigest hashes p's channel effects (the classes' offsets, slopes
+// and Cholesky factors, the bin scales, the stickiness refitted with them
+// and the mates' correlation) and what the model draws with them from
+// fixed seeds: the pairs' draws, and qualities for them, for every class
+// and with a drawn class.
+func channelDigest(p *Profile) string {
+	d := newDigest()
+	for _, q := range []QualityParams{p.Read1, p.Read2} {
+		d.i(len(q.ChannelScale), len(q.ChannelStick))
+		d.f(q.ChannelScale...)
+		d.f(q.ChannelStick...)
+		for _, k := range q.Classes {
+			if k.Channel == nil {
+				d.i(0)
+				continue
+			}
+			d.i(1, len(k.Channel.Offset))
+			for _, o := range k.Channel.Offset {
+				d.f(o[:]...)
+			}
+			d.f(k.Channel.Slope[:]...)
+			d.f(k.Channel.Chol[:]...)
+		}
+	}
+	d.f(p.Pairs.ChannelCorr)
+	r, sr := newRand(600), newRand(601)
+	for _, n := range []int{151, 150, 40, 300} {
+		for range 500 {
+			pair := p.Pairs.Draw(r, true)
+			for mate, q := range []QualityParams{p.Read1, p.Read2} {
+				dr := pair[mate]
+				d.i(dr.Class)
+				d.f(dr.Channel[:]...)
+				seq := identitySeq(sr, n)
+				d.b(q.QualitiesForDraw(r, seq, dr))
+				d.b(q.QualitiesFor(r, seq))
+				for k := -1; k <= len(q.Classes); k++ {
+					d.b(q.QualitiesForClass(r, seq, k))
+				}
+			}
+		}
+	}
+	return d.sum()
+}
+
 func linearDigest() string {
 	d := newDigest()
 	r, sr := newRand(500), newRand(501)
@@ -270,8 +335,14 @@ func TestNovaSeqProfiles_Identity(t *testing.T) {
 		if got := paramDigest(p); got != want[0] {
 			t.Errorf("%s: parameter digest %s, want %s", name, got, want[0])
 		}
-		if got := outputDigest(p); got != want[1] {
+		if got := outputDigest(withoutChannels(p)); got != want[1] {
 			t.Errorf("%s: output digest %s, want %s", name, got, want[1])
+		}
+		if !p.Read1.HasChannels() || !p.Read2.HasChannels() {
+			t.Errorf("%s: no channel effects", name)
+		}
+		if got := channelDigest(p); got != channelWant[name] {
+			t.Errorf("%s: channel digest %s, want %s", name, got, channelWant[name])
 		}
 	}
 	if got := linearDigest(); got != linearWant {

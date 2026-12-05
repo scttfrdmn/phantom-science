@@ -182,8 +182,8 @@ func (s *recordingSampler) sample(r *rand.Rand, n int) (string, int64, bool, []b
 // Each mate's binned qualities are drawn for its own bases in sequencing
 // orientation (#35): R1 for the start of the fragment, R2 for the reverse
 // complement of its end, from the mate's stream, before errors. Errors off,
-// the pipeline's mate gives exactly illumina.ParamsFor(mate).QualitiesForClass
-// on those bases with the same stream and class.
+// the pipeline's mate gives exactly illumina.ParamsFor(mate).QualitiesForDraw
+// on those bases with the same stream and draw (class and channel values).
 func TestIllumina_QualitiesFollowMateBases(t *testing.T) {
 	c := binnedConfig(t.TempDir())
 	c.Illumina.Errors = types.IlluminaErrorsNone
@@ -206,9 +206,11 @@ func TestIllumina_QualitiesFollowMateBases(t *testing.T) {
 				want = seqread.ReverseComplement(frag[len(frag)-c.ReadLength:])
 			}
 			seed := uint64(100*i + mate)
-			class := i%7 - 1                                                                                 // -1: drawn from the mate's stream
-			seq, qual, _ := p.mate(rand.New(rand.NewPCG(seed, 2)), frag, c.ReadLength, mate, class)          // #nosec G404 -- test stream
-			wantQ := illumina.ParamsFor(mate).QualitiesForClass(rand.New(rand.NewPCG(seed, 2)), want, class) // #nosec G404 -- test stream
+			// class -1: drawn from the mate's stream; channel values drawn
+			// there too for even i
+			d := illumina.ReadDraw{Class: i%7 - 1, Channel: [2]float64{float64(i%5) - 2, 0.5}, HasChannel: i%2 == 1}
+			seq, qual, _ := p.mate(rand.New(rand.NewPCG(seed, 2)), frag, c.ReadLength, mate, d)         // #nosec G404 -- test stream
+			wantQ := illumina.ParamsFor(mate).QualitiesForDraw(rand.New(rand.NewPCG(seed, 2)), want, d) // #nosec G404 -- test stream
 			if string(seq) != string(want) || string(qual) != string(wantQ) {
 				t.Fatalf("fragment %d mate %d: qualities not drawn for the mate's bases in sequencing orientation", i, mate)
 			}

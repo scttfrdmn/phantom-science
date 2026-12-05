@@ -331,6 +331,66 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
     15 % of pairs with a failed read 2, and adapter dimers (0.5 % of
     SRR30646135's pairs). The insert bases of a short pair get the mate's
     qualities and substitution errors, but no indel errors.
+- **Channel strengths (#36).** A read's low calls fall unevenly on its
+  bases, more than counting and context give
+  (`scripts/acceptance/illumina_channels.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/channels/`):
+  - Measure: per read, the chi-square of its Q11 and Q25 calls over its
+    four bases against what its base counts give, and the variance of
+    their share on C and G over its binomial value, by stratum of low
+    calls (5–19, 20–39, 40–79, 80 or more). In the pooled runs the mean
+    chi-square is 4.9–6.2 for reads with 5–79 low calls, against 2.2–3.3 in
+    reads generated without the effect. The variance ratio is 1.7–3.1,
+    against 0.7–0.9. The mates' lean to C correlates 0.146, against 0.003.
+  - Cause: on the NovaSeq's two-colour chemistry A shows in both dye
+    channels, C in red only, T in green only and G in neither. A cluster
+    that shows one channel weakly has its low calls on the bases that
+    need it. The lean also moves with the read's GC (in the best class of
+    pooled read 1 the green slope is −7.5 per unit GC).
+  - Model (`illumina.ChannelEffect`): each read draws (g, r) = slope ·
+    (GC − 0.4) + L z, with z two standard normals correlated ρ between
+    the mates, and L the Cholesky factor of the class's covariance. Its
+    lower-bin probabilities at C, G and T are multiplied by
+    exp(o_C + s g), exp(o_G + s (g + r)) and exp(o_T + s r), with A at 1.
+    Each bin's factors are divided by their mean over the read's bases,
+    weighted by its context factors, so the read keeps its expected low
+    calls.
+  - Fit, by indirect inference against the reads generated without the
+    effect (`fit_channel.py`): the excess within-GC-bin covariance gives
+    L, and a weighted least-squares fit to the excess log rate ratios gives
+    the offsets and slopes. Three rounds of generate-and-refine then
+    correct each parameter by what the generated reads show. Real GC-rich
+    reads are poorer, but a class's level does not depend on GC, so the
+    class offsets and each mate's overall rates per base cannot both
+    match. The offsets of all a mate's classes are shifted together until
+    its overall rates do. The effect moves low calls between bases, and so
+    makes a Q11 or Q25 cycle repeat less often at the next one: the
+    stickiness is refitted with it (`ChannelStick`).
+  - Closed loop (pooled): mean chi-square 4.7–6.7, variance ratio 1.6–3.5,
+    mates 0.133. Generated reads overshoot the run's unevenness at 20–79
+    low calls and fall short at 80 or more. Each base's low-call rate is
+    within 0.03 (log ratio to A) of the run's, or no further than without
+    the effect. Read 2's G gets the run's poorer calls: 0.110 against the
+    run's 0.109, and 0.103 without. Repeats of each lower bin at the next
+    cycle are within 0.002. Over the context test's reads, read 2's mean Q
+    of G is within 0.04 of the run's for the pooled profile and DRR394916
+    (0.20 without) and within 0.18 for ERR15600747 (0.33 without).
+  - Classifiers (`classifier_channels.tsv`, with minus without):
+    - Against its own run, the pair classifier falls by 0.022
+      (DRR394916), 0.012 (DRR276626) and 0.021 (ERR15600747).
+    - `novaseq6000-pooled` against the never-fitted runs falls by 0.014
+      (DRR260182), 0.006 (SRR30646135) and 0.015 (ERR12737258).
+    - `novaseq6000-pooled` against its own three runs moves by −0.005 to
+      +0.001.
+    - Fitting the classes without the shared shift gained more: −0.014
+      to −0.019 against the never-fitted runs. But each base's overall
+      rates were then off the run's.
+  - Costs:
+    - Read 1's G calls of ERR15600747 are 0.10 off the run's mean Q
+      (0.04 without).
+    - Read 2's P(Q25) by context follows the run a little less closely
+      (r 0.77–0.91, from 0.81–0.94).
+    - Generation takes about 5 % more CPU.
 - **Qualities now depend on the read's bases (#35)**, which brought the
   quality classifier from 0.586 to 0.524. Real NovaSeq qualities depend on
   the base's context more than on the base itself (R1 P(Q25) 0.047 after TT,

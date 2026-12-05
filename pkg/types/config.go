@@ -258,6 +258,10 @@ const (
 	// of IlluminaSpec.ReadThrough and Read2Failures.
 	IlluminaReadThroughProfile = "profile"
 	IlluminaReadThroughNone    = "none"
+	// IlluminaChannelsProfile and IlluminaChannelsNone are the values of
+	// IlluminaSpec.Channels.
+	IlluminaChannelsProfile = "profile"
+	IlluminaChannelsNone    = "none"
 	// The default insert size is lognormal with the mean and SD measured on
 	// proper pairs of NovaSeq 6000 run DRR276626 aligned to GRCh38 (454.5 ±
 	// 99.8, right-skewed; scripts/acceptance/illumina_calibrate.sh), the
@@ -334,6 +338,14 @@ type IlluminaSpec struct {
 	// "profile" when Profile is set and "none" when it is not, the rule of
 	// GCBias; novaseq6000-pooled has none. It needs quality_model binned.
 	Read2Failures string `json:"read2_failures,omitempty" yaml:"read2_failures,omitempty"`
+	// Channels are the reads' channel strengths (#36): "profile", each read
+	// draws how well each of the two dye channels shows in its cluster, as
+	// the profile's run's reads differ, and its calls without that
+	// channel's signal get lower qualities accordingly; or "none". Empty
+	// means "profile": the effect belongs to the instrument's clusters, not
+	// the library, so the default profile has it too. It needs
+	// quality_model binned.
+	Channels string `json:"channels,omitempty" yaml:"channels,omitempty"`
 }
 
 // InsertSizeSpec is the fragment (insert) length distribution of paired-end
@@ -419,6 +431,15 @@ func (s IlluminaSpec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown illumina read2_failures %q: want profile or none", s.Read2Failures)
+	}
+	switch s.Channels {
+	case "", IlluminaChannelsNone:
+	case IlluminaChannelsProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina channels profile needs quality_model binned, not %s", s.QualityModel)
+		}
+	default:
+		return fmt.Errorf("unknown illumina channels %q: want profile or none", s.Channels)
 	}
 	is := s.InsertSize
 	switch is.Dist {

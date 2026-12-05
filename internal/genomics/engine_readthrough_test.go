@@ -76,7 +76,7 @@ func TestReadThrough_ShortPairs(t *testing.T) {
 			}
 			short++
 			for mate := 1; mate <= 2; mate++ {
-				seq, qual, edits := p.mate(r, frag, readLen, mate, -1)
+				seq, qual, edits := p.mate(r, frag, readLen, mate, illumina.ReadDraw{Class: -1})
 				if len(seq) != readLen || len(qual) != readLen || edits != nil {
 					t.Fatalf("short mate %d: %d bases, %d qualities, edits %v", mate, len(seq), len(qual), edits)
 				}

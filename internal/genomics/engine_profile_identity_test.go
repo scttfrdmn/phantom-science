@@ -17,7 +17,8 @@ import (
 // v0.16.0, before the generalisation; the default profile's output is also
 // pinned by crossarch_golden_test.go. Adapter read-through and read-2
 // failures (#36, 0.17.0), which named profiles bring to paired reads, are
-// off: they are tested in engine_readthrough_test.go.
+// off: they are tested in engine_readthrough_test.go; so are the channel
+// effects (#36, 0.17.0), tested in engine_channels_test.go.
 func TestIllumina_NovaSeqProfileOutputPinned(t *testing.T) {
 	want := map[string][2]string{
 		"novaseq6000-pooled": {"59e95e5b66a4654fb7e5c29123f84e957b1990c49d44c7a6e6f676e0d6891ab5",
@@ -34,7 +35,8 @@ func TestIllumina_NovaSeqProfileOutputPinned(t *testing.T) {
 			c := binnedConfig(t.TempDir())
 			c.ReadLength, c.ReadsPerBatch, c.PairedEnd = 151, 400, paired
 			c.Illumina = types.IlluminaSpec{Profile: name,
-				ReadThrough: types.IlluminaReadThroughNone, Read2Failures: types.IlluminaReadThroughNone}
+				ReadThrough: types.IlluminaReadThroughNone, Read2Failures: types.IlluminaReadThroughNone,
+				Channels: types.IlluminaChannelsNone}
 			sum := sha256.Sum256(streamOutput(t, c, GenerateOpts{}))
 			if got := hex.EncodeToString(sum[:]); got != w[i] {
 				t.Errorf("%s (paired %v): output %s, want %s", name, paired, got, w[i])

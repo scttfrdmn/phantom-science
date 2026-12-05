@@ -137,10 +137,11 @@ type readPipeline struct {
 	e            *Engine
 	sampleLength func(r *rand.Rand) int
 	fixedLength  bool
-	qualities    func(r *rand.Rand, seq []byte, n, mate, class int) []byte
-	// pairClasses, when set, draws both mates' quality classes of a pair
-	// from its shared stream (binned Illumina qualities).
-	pairClasses func(r *rand.Rand) [2]int
+	qualities    func(r *rand.Rand, seq []byte, n, mate int, d illumina.ReadDraw) []byte
+	// pairDraws, when set, draws both mates' quality classes of a pair,
+	// and their channel values, from its shared stream (binned Illumina
+	// qualities).
+	pairDraws   func(r *rand.Rand) [2]illumina.ReadDraw
 	applyErrors func(r *rand.Rand, seq, qual []byte) ([]byte, []byte)
 	// indels, when set, makes Illumina indel errors (#30): each read takes
 	// its bases from its template (the fragment, or the single-end read)
@@ -240,7 +241,7 @@ func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline
 	if p.qualities, err = e.qualityModel(); err != nil {
 		return nil, err
 	}
-	p.pairClasses = e.pairClasses()
+	p.pairDraws = e.pairDraws()
 	if p.applyErrors, err = e.errorModel(); err != nil {
 		return nil, err
 	}
@@ -360,9 +361,9 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 		if err != nil {
 			return false, err
 		}
-		classes := [2]int{-1, -1}
-		if p.inserts != nil && p.pairClasses != nil {
-			classes = p.pairClasses(s.shared)
+		draws := [2]illumina.ReadDraw{{Class: -1}, {Class: -1}}
+		if p.inserts != nil && p.pairDraws != nil {
+			draws = p.pairDraws(s.shared)
 		}
 		failed := p.inserts != nil && p.failure != nil && p.failure.Fails(s.shared)
 		rec.RefStart = readStart
@@ -379,7 +380,7 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 				if failed && mate == 2 {
 					seq, qual = p.failure.Read(r, n, p.bins)
 				} else {
-					seq, qual, edits = p.mate(r, frag, n, mate, classes[mate-1])
+					seq, qual, edits = p.mate(r, frag, n, mate, draws[mate-1])
 				}
 				if p.inserts == nil && len(edits) > 0 {
 					p.placeSingle(&rec, len(seq), edits)
@@ -504,16 +505,17 @@ func (p *readPipeline) sampled(r *rand.Rand, n int, rec *seqread.Record, trim bo
 
 // mate returns the bases and qualities of one mate of frag: R1 reads the
 // first length bases, R2 the reverse complement of the last length bases.
-// Qualities (of quality class class, -1 to draw it) and errors come from r,
+// Qualities (of the pair's draw d: its class, -1 to draw it, and channel
+// values) and errors come from r,
 // the mate's stream. With indel errors (p.indels) the mate reads on into
 // the fragment (R1 towards its end, R2 towards its start) to make up for
 // deletions and reads fewer of its bases after insertions, so its length
 // stays length; a single-end read from a reference reads on into the
 // reference (fixed-length reads; variable-length reads change length
 // instead). The indel errors are returned, in cycle order.
-func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) ([]byte, []byte, []illumina.Indel) {
+func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate int, d illumina.ReadDraw) ([]byte, []byte, []illumina.Indel) {
 	if p.through != nil && p.inserts != nil && len(frag) < length {
-		seq, qual := p.throughMate(r, frag, length, mate, class)
+		seq, qual := p.throughMate(r, frag, length, mate, d)
 		return seq, qual, nil
 	}
 	var seq []byte
@@ -537,7 +539,7 @@ func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) 
 	default:
 		seq = append([]byte(nil), frag[:length]...)
 	}
-	qual := p.qualities(r, seq, length, mate, class)
+	qual := p.qualities(r, seq, length, mate, d)
 	if len(edits) > 0 {
 		p.indels.QualitiesAfter(r, qual, edits, p.heads[min(max(mate, 1), 2)-1])
 	}
@@ -553,7 +555,7 @@ func (p *readPipeline) mate(r *rand.Rand, frag []byte, length, mate, class int) 
 // read-through calls, drawn from p.through. The read-through bases stand
 // in for the quality model's context past the insert. Short pairs get no
 // indel errors.
-func (p *readPipeline) throughMate(r *rand.Rand, frag []byte, length, mate, class int) ([]byte, []byte) {
+func (p *readPipeline) throughMate(r *rand.Rand, frag []byte, length, mate int, d illumina.ReadDraw) ([]byte, []byte) {
 	f := len(frag)
 	seq := make([]byte, length)
 	if mate == 2 {
@@ -564,7 +566,7 @@ func (p *readPipeline) throughMate(r *rand.Rand, frag []byte, length, mate, clas
 	for c := f; c < length; c++ {
 		seq[c] = p.through.Base(mate, c-f)
 	}
-	qual := p.qualities(r, seq, length, mate, class)
+	qual := p.qualities(r, seq, length, mate, d)
 	if p.applyErrors != nil && f > 0 {
 		s, q := p.applyErrors(r, seq[:f:f], qual[:f:f])
 		copy(seq, s)
@@ -708,14 +710,14 @@ func (p *readPipeline) read(r *rand.Rand, length int, readStart int64) ([]byte, 
 	var err error
 	switch {
 	case p.legacy:
-		seq, qual, err = p.bases(r, length, readStart, p.fixedLength, func(n int) []byte { return p.qualities(r, nil, n, 1, -1) })
+		seq, qual, err = p.bases(r, length, readStart, p.fixedLength, func(n int) []byte { return p.qualities(r, nil, n, 1, illumina.ReadDraw{Class: -1}) })
 	case p.indels != nil:
 		if seq, _, err = p.bases(r, length, readStart, p.fixedLength, nil); err == nil {
 			return p.readIndels(r, seq)
 		}
 	default:
 		if seq, _, err = p.bases(r, length, readStart, p.fixedLength, nil); err == nil {
-			qual = p.qualities(r, seq, len(seq), 1, -1)
+			qual = p.qualities(r, seq, len(seq), 1, illumina.ReadDraw{Class: -1})
 		}
 	}
 	if err != nil {
@@ -746,7 +748,7 @@ func (p *readPipeline) readIndels(r *rand.Rand, tmpl []byte) ([]byte, []byte, er
 		n = -1
 	}
 	seq, edits := p.indels.Read(r, tmpl, n, more)
-	qual := p.qualities(r, seq, len(seq), 1, -1)
+	qual := p.qualities(r, seq, len(seq), 1, illumina.ReadDraw{Class: -1})
 	if len(edits) > 0 {
 		p.indels.QualitiesAfter(r, qual, edits, p.heads[0])
 		p.planted.remap(func(off, _ int) (int, bool) {

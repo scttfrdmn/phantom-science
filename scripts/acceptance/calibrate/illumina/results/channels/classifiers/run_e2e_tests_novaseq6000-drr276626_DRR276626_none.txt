@@ -1,0 +1,53 @@
+E2E measurements: 1 platform(s), base seed 1, 41.3s
+Generated bases: reference /Users/scttfrdmn/.xtmp/ps36/hg38.primary.fa
+Illumina profile: novaseq6000-drr276626
+Illumina channels: none
+
+READS (computed from the generated FASTQ)
+----------------------------------------------------------------------------------------------------
+Platform                   Reads       Bases   MeanLen  MinLen  MaxLen     N50   MeanQ     GC
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000       1000      150000     150.0     150     150     150   36.25 0.4080
+
+REAL VERSUS GENERATED (/Users/scttfrdmn/.xtmp/ps36/reads/DRR276626_1.fastq + /Users/scttfrdmn/.xtmp/ps36/reads/DRR276626_2.fastq; generated from reference /Users/scttfrdmn/.xtmp/ps36/hg38.primary.fa)
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000: 200000 real pairs (mean Q 36.22, GC 0.4144), 200000 generated (mean Q 36.22, GC 0.4148, 151 bp)
+  read 2: real mean Q 36.08, GC 0.4150; generated mean Q 36.06, GC 0.4155
+  Read Features  Classifier                Holdout       Real vs real        Holdout  Real vs generated
+  1    sequence  multinomial naive Bayes    100000   0.4984 ±  0.0063  PASS   200000   0.5078 ±  0.0045
+  1    quality   logistic regression        100000   0.4982 ±  0.0063  PASS   200000   0.5233 ±  0.0045
+  1    combined  stacked NB score + LR      100000   0.4986 ±  0.0063  PASS   200000   0.5279 ±  0.0045
+  2    sequence  multinomial naive Bayes    100000   0.5016 ±  0.0063  PASS   200000   0.5065 ±  0.0045
+  2    quality   logistic regression        100000   0.5005 ±  0.0063  PASS   200000   0.5305 ±  0.0045
+  2    combined  stacked NB score + LR      100000   0.5015 ±  0.0063  PASS   200000   0.5302 ±  0.0045
+  pair pair      logistic regression        100000   0.5008 ±  0.0063  PASS   200000   0.5356 ±  0.0045
+  Features separating real (a) from generated (b), by effect size (b−a)/SD on the training reads:
+    1    sequence  ATTC                               real    0.00536  generated    0.00467  d  -0.081
+    1    sequence  GAAT                               real    0.00531  generated    0.00468  d  -0.074
+    1    sequence  TCGA                               real    0.00074  generated    0.00057  d  -0.065
+    1    sequence  TCCA                               real    0.00559  generated    0.00505  d  -0.065
+    1    sequence  TGGA                               real    0.00559  generated    0.00506  d  -0.064
+    1    quality   mean_qual_C                        real   36.35710  generated   36.39341  d  +0.021
+    1    quality   mean_qual_T                        real   36.06384  generated   36.09561  d  +0.018
+    1    quality   mean_qual_G                        real   36.23455  generated   36.26935  d  +0.016
+    1    quality   mean_qual_A                        real   36.16859  generated   36.18667  d  +0.011
+    1    quality   mean_qual_block_3/10               real   36.47693  generated   36.48518  d  +0.006
+    2    sequence  GAAT                               real    0.00537  generated    0.00469  d  -0.080
+    2    sequence  ATTC                               real    0.00531  generated    0.00464  d  -0.079
+    2    sequence  TGGA                               real    0.00570  generated    0.00504  d  -0.078
+    2    sequence  ATGG                               real    0.00490  generated    0.00437  d  -0.070
+    2    sequence  TCGA                               real    0.00075  generated    0.00057  d  -0.066
+    2    quality   sd_qual                            real    2.90257  generated    2.94491  d  +0.019
+    2    quality   qual_change_frac                   real    0.08277  generated    0.08460  d  +0.018
+    2    quality   mean_qual_block_7/10               real   35.94308  generated   35.89722  d  -0.017
+    2    quality   mean_qual_block_9/10               real   35.70912  generated   35.65743  d  -0.017
+    2    quality   mean_qual_C                        real   36.19874  generated   36.23784  d  +0.017
+    pair pair      r1:mean_qual_C                     real   36.35710  generated   36.39341  d  +0.021
+    pair pair      r2:sd_qual                         real    2.90257  generated    2.94491  d  +0.019
+    pair pair      r2:qual_change_frac                real    0.08277  generated    0.08460  d  +0.018
+    pair pair      r1:mean_qual_T                     real   36.06384  generated   36.09561  d  +0.018
+    pair pair      r2:mean_qual_block_7/10            real   35.94308  generated   35.89722  d  -0.017
+
+Failures: 0
+wrote /Users/scttfrdmn/.xtmp/ps36/e2e/novaseq6000-drr276626_DRR276626_none/e2e_results.json
+wrote /Users/scttfrdmn/.xtmp/ps36/e2e/novaseq6000-drr276626_DRR276626_none/e2e_summary.csv

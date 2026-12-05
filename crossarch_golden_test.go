@@ -40,21 +40,25 @@ import (
 // became novaseq6000-pooled (#36), and again when the binned model gained
 // indel errors (#30), which draw from each mate's stream before its
 // qualities and shift the bases after them. "illumina binned paired
-// substitutions" (errors substitutions, indels off) keeps the hash
-// "illumina binned paired" had before #30: that output is unchanged.
+// substitutions" (errors substitutions, indels off) kept the hash
+// "illumina binned paired" had before #30: that output was unchanged.
+// All of these were re-pinned again when the profiles' reads gained
+// channel effects (#36), which move each read's low calls between its
+// bases and draw two values per read; with illumina.channels none the
+// output is as before (internal/genomics/illumina, identity_test.go).
 var goldenWant = map[string]string{
-	"illumina binned paired":               "e335ab2025524be447f6e675b0d2dbf569c52b41cd9fec2a2511cacc24bf45fe",
-	"illumina binned paired substitutions": "ee568ba3eb7afca795bc02184ed5af80577d27a61be6cd2ea73cabeb1b2cb865",
-	"illumina reference single-end":        "d94a7f57c4369915f4844b8b835d0ad1a45ea015df7d88d97d17c3827f320d94",
-	"illumina reference paired":            "a6427c69ff57ec7941b6659e01619fbd3613e39202eab9105322b2e7be03f3cf",
-	"illumina lognormal inserts and reads": "f0525bb15516ab4011b6478adf4ca4fdf20e4d0df0f789c44b21cf7e1f29302e",
+	"illumina binned paired":               "7fab94ba4eab76a395e688ad080c21af4adac47e2f1dc23d6b9c7a8d44d9b1cf",
+	"illumina binned paired substitutions": "323ba2ada311d296862a36662a017f4012e4a95913963ee0ac853b9d7192359e",
+	"illumina reference single-end":        "6a0811909e1ee9e09f026dcd86af885e925b2906969b152e86bffef527bdaab6",
+	"illumina reference paired":            "0f15d0bd8e031a6d347dc8ecd8fb75d5cb72f44c9175807d0826b90d94a57d9a",
+	"illumina lognormal inserts and reads": "0c7216588d283fbdaa4037b12127923777820cedbedaa042a4e82471acfa0d17",
 	"ont hac lognormal":                    "be4106e6e7c7124f5bf7b9cb241f322e366c2c7b05f9c822828aa9713186e962",
 	"ont fast gamma":                       "d953196a6882cd0a44f4dcf8e6400204d178fe4857a0cedb85b1a228fda3aa31",
 	"signal dna":                           "682455f7f9c12b82beea715ea5c77482d68a82e319985039ba05410d0b7c26c0",
 	"signal rna":                           "975c142bf9974b7d2931885273c1b1e4a9000a3ab6d8521d38ae2826847c7002",
 	"transcriptome":                        "88585ae93756fa5a87a407761187024afc757fff36d0688f010d6e3af6bbe840",
-	"scenario trio":                        "09dc5ff3ed3f734563ca118150a2807f6a25d079ae2f694259086bf1e75d8d26",
-	"hmm train and generate":               "375aebdfaff9d2927aa54cfe2af01596d670cbc18c961fe3e84d083c9b624a19",
+	"scenario trio":                        "5a6f80bf10ff1c79ff7b4cf6b95272ec01048b5e12bc50414331a21736fd9efb",
+	"hmm train and generate":               "2b2d45a537d6b27d83a5ee8307acdd2f57cef3beaabbc4a0bc5f09e39d9a860b",
 }
 
 func goldenBinary(t *testing.T) string {

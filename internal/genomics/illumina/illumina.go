@@ -116,6 +116,21 @@
 //     per-cycle fractions and class levels are unchanged for reads of that
 //     composition). Contexts past the read's ends or with N average over
 //     the bases they could be.
+//   - A read's low calls lean to some of its bases (ReadClass.Channel,
+//     #36). On the NovaSeq's two-colour chemistry A shows in both dye
+//     channels, C in red only, T in green only and G in neither, and a
+//     cluster that shows one channel weakly has its low calls on the bases
+//     that need it. In the pooled runs a read's low calls are more uneven
+//     over its bases than counting and context give (mean chi-square
+//     4.9–6.2 for reads with 5–79 low calls; 2.2–3.3 in reads generated
+//     without the effect), and the mates' lean to C correlates 0.146
+//     (0.003). So each read draws two channel values, correlated between
+//     the mates (PairParams.ChannelCorr), and its class's ChannelEffect
+//     turns them, with the read's GC, into factors on its lower bins at C,
+//     G and T; the stickiness is refitted with them (ChannelStick).
+//     Generated reads have 4.7–6.7 and 0.133
+//     (scripts/acceptance/illumina_channels.sh,
+//     results/channels/channel_compare.tsv).
 //
 // The context factors were measured on called bases; the engine applies
 // them to the true bases of the fragment and then draws substitutions from
@@ -179,8 +194,14 @@
 // lengths are not measured, and a profile is a copy of its run, not a
 // model of how runs vary. Beyond 151 cycles (150 for ERR15600747) the
 // curves are extrapolated. In the lower-quality runs read 2's G calls are
-// poorer than the model makes them (mean Q of G 0.20 lower in DRR394916,
-// 0.33 in ERR15600747), a read-level effect the classes do not carry. The context
+// poorer than the classes and contexts make them (mean Q of G 0.20 lower in
+// DRR394916, 0.33 in ERR15600747); the channel effects bring that to 0.04
+// and 0.18, but put ERR15600747's read 1 G 0.10 above the run's (0.04
+// without), and overshoot the run's unevenness in reads with 20–79 low
+// calls and fall short in reads with 80 or more. The channel offsets of a
+// class do not depend on GC, while the runs' GC-rich reads are poorer, so
+// the offsets of a mate's classes are shifted together until its overall
+// low-call rates per base are the run's (fit_channel.py). The context
 // factors do not change with cycle (some do in the real reads: after GG on
 // read 2 the excess of Q11 is largest in the first 30 cycles). A read's
 // class does not depend on its sequence, but real reads that are GC-rich
@@ -248,6 +269,98 @@ type ReadClass struct {
 	// a cycle by factors of the cycle's sequence context (QualitiesFor);
 	// nil means no context effect.
 	Context *ContextFactors
+	// Channel, when set, gives each read of the class its own strengths
+	// of the two dye channels (QualitiesFor; see ChannelEffect); nil means
+	// none.
+	Channel *ChannelEffect
+}
+
+// ChannelGC is the read GC at which ChannelEffect.Offset is given.
+const ChannelGC = 0.4
+
+// ChannelEffect is how the reads of a class differ in the two channels of
+// a two-colour instrument (#36). On NovaSeq 6000 an A is seen in both the
+// red and the green channel, C in red only, T in green only and G in
+// neither, and clusters differ in how well each channel shows: in a
+// cluster whose green channel is weak, its C and G calls (no green) are
+// less certain, and its A and T calls are not. A read draws log factors
+// (g, r) of the missing green and the missing red channel from a
+// bivariate normal: mean Slope·(GC − ChannelGC), GC the read's, covariance
+// Chol·Cholᵀ. At its C calls the probability of lower bin b is multiplied
+// by exp(o_C + s_b·g), at its G calls by exp(o_G + s_b·(g + r)), at its T
+// calls by exp(o_T + s_b·r) and at its A calls by 1, with s_b the bin's
+// QualityParams.ChannelScale and o = Offset[b], each divided by its mean
+// over the read's cycles past the head weighted by the bin's context
+// factors there, so the read keeps its expected share of each lower bin.
+// The offsets are the class's mean preference of the bin's calls for C, G
+// and T over A at ChannelGC beyond its context factors: the reads'
+// channels vary about them.
+type ChannelEffect struct {
+	// Offset[b] holds lower bin b's log factors of C, G and T at ChannelGC
+	// (o_C, o_G, o_T).
+	Offset [][3]float64
+	// Slope holds the change of the mean of (g, r) with the read's GC.
+	Slope [2]float64
+	// Chol is the lower Cholesky factor of the covariance of (g, r):
+	// {L11, L21, L22}.
+	Chol [3]float64
+}
+
+// channelFactors returns the factors of the lower bins at each base (A,
+// C, G, T) for standard normal values z, in a read of GC content gc whose
+// lower bin b has, without the effect, weight w[4·b + base] at the base:
+// entry 4·b + base, each bin's divided by its w-weighted mean.
+func (ch *ChannelEffect) channelFactors(w []float64, gc float64, z [2]float64, scale []float64) []float64 {
+	f := make([]float64, 4*len(scale))
+	g := float64(ch.Slope[0]*(gc-ChannelGC)) + float64(ch.Chol[0]*z[0])
+	rd := float64(ch.Slope[1]*(gc-ChannelGC)) + float64(ch.Chol[1]*z[0]) + float64(ch.Chol[2]*z[1])
+	for b, s := range scale {
+		v, wb, o := f[4*b:4*b+4], w[4*b:4*b+4], ch.Offset[b]
+		v[0], v[1], v[2], v[3] = 1, detmath.Exp(o[0]+float64(s*g)), detmath.Exp(o[1]+float64(s*(g+rd))), detmath.Exp(o[2]+float64(s*rd))
+		mean, tot := 0.0, 0.0
+		for i := range v {
+			mean += float64(wb[i] * v[i])
+			tot += wb[i]
+		}
+		if !(mean > 0) {
+			v[0], v[1], v[2], v[3] = 1, 1, 1, 1
+			continue
+		}
+		for i := range v {
+			v[i] = float64(v[i] * (tot / mean))
+		}
+	}
+	return f
+}
+
+// channelWeights returns the weights of channelFactors for the class k of
+// a read seq of n cycles: the sum of each lower bin's context factors at
+// the cycles past the head of each base; and the read's GC content.
+func (p QualityParams) channelWeights(k *ReadClass, seq []byte, n int) (w []float64, gc float64) {
+	nl := len(p.Bins) - 2
+	w = make([]float64, 4*nl)
+	var cnt [4]int
+	for c := range n {
+		i := baseIndex[seq[c]]
+		if i < 0 {
+			continue
+		}
+		cnt[i]++
+		if c < len(p.Head) {
+			continue
+		}
+		f := ones[:nl]
+		if k.Context != nil {
+			f = k.Context.at(contextAt(seq, c))
+		}
+		for b := range nl {
+			w[4*b+int(i)] += f[b]
+		}
+	}
+	if tot := cnt[0] + cnt[1] + cnt[2] + cnt[3]; tot > 0 {
+		gc = float64(cnt[1]+cnt[2]) / float64(tot)
+	}
+	return w, gc
 }
 
 // ContextFactors are the factors by which a read class's lower-bin
@@ -382,6 +495,15 @@ type QualityParams struct {
 	Stick []float64
 	// NoCall is P(no-call) per base.
 	NoCall float64
+	// ChannelScale[b] scales the channel factors (ChannelEffect) at lower
+	// bin b; set (one per lower bin) when a class has a channel effect.
+	ChannelScale []float64
+	// ChannelStick, when set, replaces Stick for a read with channel
+	// factors (a class with a channel effect and a sequence): the
+	// stickiness refitted with the channel effects, which move low calls
+	// between a read's bases and so change how often a lower bin repeats at
+	// the next cycle (#36).
+	ChannelStick []float64
 }
 
 // lower returns the number of lower bins.
@@ -434,8 +556,62 @@ func (p QualityParams) Validate() error {
 		if len(c.Mult) != k || (c.Context != nil && len(c.Context.F) != k) {
 			return fmt.Errorf("class %d: factors for a different number of lower bins than %d", i, k)
 		}
+		if ch := c.Channel; ch != nil {
+			if len(p.ChannelScale) != k || len(ch.Offset) != k {
+				return fmt.Errorf("class %d has a channel effect, but %d channel scales and %d offsets for %d lower bins", i, len(p.ChannelScale), len(ch.Offset), k)
+			}
+			if !(ch.Chol[0] >= 0 && ch.Chol[2] >= 0) {
+				return fmt.Errorf("class %d: channel Cholesky factor %v", i, ch.Chol)
+			}
+			vals := []float64{ch.Slope[0], ch.Slope[1], ch.Chol[0], ch.Chol[1], ch.Chol[2]}
+			for _, o := range ch.Offset {
+				vals = append(vals, o[:]...)
+			}
+			for _, v := range vals {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return fmt.Errorf("class %d: channel effect %+v", i, *ch)
+				}
+			}
+		}
+	}
+	if p.ChannelStick != nil && len(p.ChannelStick) != k {
+		return fmt.Errorf("%d channel stickiness values for %d lower bins", len(p.ChannelStick), k)
+	}
+	for _, v := range p.ChannelStick {
+		if !(v >= 0 && v < 1) {
+			return fmt.Errorf("channel stickiness %v", p.ChannelStick)
+		}
+	}
+	for _, s := range p.ChannelScale {
+		if !(s >= 0) || math.IsInf(s, 1) {
+			return fmt.Errorf("channel scales %v", p.ChannelScale)
+		}
 	}
 	return nil
+}
+
+// HasChannels reports whether a class of p has a channel effect.
+func (p QualityParams) HasChannels() bool {
+	for i := range p.Classes {
+		if p.Classes[i].Channel != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// WithoutChannels returns p without its channel effects and the
+// stickiness refitted with them (a copy; p is not changed).
+func (p QualityParams) WithoutChannels() QualityParams {
+	if !p.HasChannels() {
+		return p
+	}
+	p.Classes = slices.Clone(p.Classes)
+	for i := range p.Classes {
+		p.Classes[i].Channel = nil
+	}
+	p.ChannelScale, p.ChannelStick = nil, nil
+	return p
 }
 
 // curve evaluates the piecewise-linear curve vals over p.Knots at 1-based
@@ -556,6 +732,44 @@ func (p QualityParams) class(u float64) int {
 // class mixture; a nil Joint leaves the mates independent.
 type PairParams struct {
 	Joint [][]float64
+	// ChannelCorr is the correlation of the mates' channel values
+	// (ChannelEffect): one cluster's two reads see its channels alike.
+	ChannelCorr float64
+}
+
+// ReadDraw is what a pair draws for the qualities of each of its reads
+// (PairParams.Draw): the read's class and, when the reads have channel
+// effects, the read's two standard normal channel values.
+type ReadDraw struct {
+	// Class is an index into the read's QualityParams.Classes; outside
+	// them the read draws its class.
+	Class int
+	// Channel holds the read's channel values when HasChannel is set;
+	// otherwise a read whose class has a channel effect draws them.
+	Channel    [2]float64
+	HasChannel bool
+}
+
+// Draw draws both reads' quality draws of a pair from r: one r.Float64()
+// for the classes (Classes) and, with channels, six detmath.NormFloat64
+// values: two shared and two of each mate, mixed so that the mates'
+// values have correlation ChannelCorr.
+func (p PairParams) Draw(r *rand.Rand, channels bool) [2]ReadDraw {
+	k1, k2 := p.Classes(r.Float64())
+	d := [2]ReadDraw{{Class: k1}, {Class: k2}}
+	if !channels {
+		return d
+	}
+	var s [2]float64
+	s[0], s[1] = detmath.NormFloat64(r), detmath.NormFloat64(r)
+	a, b := math.Sqrt(p.ChannelCorr), math.Sqrt(1-p.ChannelCorr)
+	for m := range d {
+		for i := range 2 {
+			d[m].Channel[i] = float64(a*s[i]) + float64(b*detmath.NormFloat64(r))
+		}
+		d[m].HasChannel = true
+	}
+	return d
 }
 
 // Coupled reports whether p couples the mates' classes.
@@ -605,24 +819,28 @@ func (p QualityParams) headPick(c int, u float64) int {
 
 // TargetFor returns the distribution over Bins at 0-based cycle c of the
 // read seq (sequencing orientation), averaged over the read classes, with
-// each class's factors of the cycle's context in seq.
+// each class's factors of the cycle's context in seq, but without the
+// classes' channel effects (ReadClass.Channel), which vary from read to
+// read.
 func (p QualityParams) TargetFor(seq []byte, c int) []float64 { return p.average(seq, c, len(seq)) }
 
 // Qualities returns n binned Phred scores (not ASCII) for one read without
 // a sequence (no context factors), drawing one value from r for the read's
 // class and one per cycle.
 func (p QualityParams) Qualities(r *rand.Rand, n int) []byte {
-	return p.qualities(r, nil, n, -1)
+	return p.qualities(r, nil, n, ReadDraw{Class: -1})
 }
 
 // QualitiesFor returns binned Phred scores (not ASCII) for the bases seq of
 // one read in sequencing orientation (seq[i] is read at cycle i): the
 // probabilities of the lower bins at each cycle are those of the read's
 // class times the class's factors of the cycle's context
-// (ReadClass.Context). It draws from r as Qualities does: one value for the
-// read's class and one per cycle.
+// (ReadClass.Context) and the read's channel factors (ReadClass.Channel).
+// It draws from r one value for the read's class, two
+// detmath.NormFloat64 values for its channel factors if its class has a
+// channel effect, and one value per cycle.
 func (p QualityParams) QualitiesFor(r *rand.Rand, seq []byte) []byte {
-	return p.qualities(r, seq, len(seq), -1)
+	return p.qualities(r, seq, len(seq), ReadDraw{Class: -1})
 }
 
 // QualitiesForClass is QualitiesFor for a read of class k (an index into
@@ -630,23 +848,45 @@ func (p QualityParams) QualitiesFor(r *rand.Rand, seq []byte) []byte {
 // values from r. A k outside Classes draws the class from r, as
 // QualitiesFor does.
 func (p QualityParams) QualitiesForClass(r *rand.Rand, seq []byte, k int) []byte {
-	return p.qualities(r, seq, len(seq), k)
+	return p.qualities(r, seq, len(seq), ReadDraw{Class: k})
 }
 
-// qualities draws n qualities of class ki (drawn from r if ki is not a
-// class index), with the context factors of seq unless seq is nil.
-func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
+// QualitiesForDraw is QualitiesFor for a read with the pair's draw d
+// (PairParams.Draw): it draws the class, and the channel values, only
+// where d does not hold them.
+func (p QualityParams) QualitiesForDraw(r *rand.Rand, seq []byte, d ReadDraw) []byte {
+	return p.qualities(r, seq, len(seq), d)
+}
+
+// qualities draws n qualities of the class and channel values of d (drawn
+// from r where d does not hold them), with the context and channel
+// factors of seq unless seq is nil.
+func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []byte {
 	q := make([]byte, n)
 	if n == 0 {
 		return q
 	}
+	ki := d.Class
 	if ki < 0 || ki >= len(p.Classes) {
 		ki = p.class(r.Float64())
 	}
 	k := &p.Classes[ki]
+	var chf []float64 // the channel factors, 4·b + base
+	if seq != nil && k.Channel != nil {
+		z := d.Channel
+		if !d.HasChannel {
+			z[0], z[1] = detmath.NormFloat64(r), detmath.NormFloat64(r)
+		}
+		w, gc := p.channelWeights(k, seq, n)
+		chf = k.Channel.channelFactors(w, gc, z, p.ChannelScale)
+	}
 	nb := len(p.Bins)
 	nl := nb - 2
-	var m, t [MaxBins]float64
+	stick := p.Stick
+	if chf != nil && p.ChannelStick != nil {
+		stick = p.ChannelStick
+	}
+	var m, t, fc [MaxBins]float64
 	j := 0
 	prev := 0 // the index in Bins of the previous cycle's value
 	h := len(p.Head)
@@ -663,6 +903,14 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 		if seq != nil && k.Context != nil {
 			f = k.Context.at(contextAt(seq, c))
 		}
+		if chf != nil {
+			if i := baseIndex[seq[c]]; i >= 0 {
+				for b := range nl {
+					fc[b] = float64(f[b] * chf[4*b+int(i)])
+				}
+				f = fc[:nl]
+			}
+		}
 		p.target(t[:nb], k, m[:nl], f)
 		// r.Float64 is inlined as an exact product by 2^-53; the conversion
 		// keeps it from being fused into u - rho below (internal/fmacheck).
@@ -677,7 +925,7 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 		// the cycle's distribution at t.
 		rho := 0.0
 		if prev >= 1 && prev <= nl {
-			rho = p.Stick[prev-1]
+			rho = stick[prev-1]
 		}
 		if u < rho {
 			q[c] = q[c-1]
@@ -686,10 +934,10 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n, ki int) []byte {
 		u = (u - rho) / (1 - rho)
 		z := 1.0
 		for b := range nl {
-			z -= float64(p.Stick[b] * t[1+b])
+			z -= float64(stick[b] * t[1+b])
 		}
 		for b := range nl {
-			t[1+b] = float64(t[1+b] * ((1 - p.Stick[b]) / z))
+			t[1+b] = float64(t[1+b] * ((1 - stick[b]) / z))
 		}
 		t[0] /= z
 		t[nl+1] /= z

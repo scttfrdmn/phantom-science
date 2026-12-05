@@ -56,7 +56,10 @@ type CommandLineArgs struct {
 	// illuminaProfile is the Illumina run profile of the generated reads
 	// (illumina.profile; empty: the default).
 	illuminaProfile string
-	help            bool
+	// illuminaChannels is illumina.channels of the generated reads
+	// (empty: the profile's).
+	illuminaChannels string
+	help             bool
 }
 
 func main() {
@@ -138,6 +141,8 @@ func parseCommandLineArgs() *CommandLineArgs {
 		"Directory to write the generated reads of the real comparison to (<platform>_1.fastq, and _2.fastq for pairs)")
 	flag.StringVar(&args.illuminaProfile, "illumina-profile", "",
 		"Illumina run profile of the generated reads: "+strings.Join(illumina.ProfileNames(), ", ")+" (default "+illumina.DefaultProfile+" with lognormal 455 ± 100 inserts; set explicitly, the profile's own inserts)")
+	flag.StringVar(&args.illuminaChannels, "illumina-channels", "",
+		"Illumina channel strengths of the generated reads: profile or none (default profile)")
 	flag.BoolVar(&args.help, "help", false, "Show this help message")
 	flag.Parse()
 	return args
@@ -557,9 +562,11 @@ type Report struct {
 	// IlluminaProfile is the Illumina run profile of the generated reads
 	// (empty: the default).
 	IlluminaProfile string `json:"illumina_profile,omitempty"`
-	RealFASTQ       string `json:"real_fastq,omitempty"`
-	RealFASTQ2      string `json:"real_fastq2,omitempty"`
-	RealError       string `json:"real_fastq_error,omitempty"`
+	// IlluminaChannels is -illumina-channels (empty: the profile's).
+	IlluminaChannels string `json:"illumina_channels,omitempty"`
+	RealFASTQ        string `json:"real_fastq,omitempty"`
+	RealFASTQ2       string `json:"real_fastq2,omitempty"`
+	RealError        string `json:"real_fastq_error,omitempty"`
 	// RealFASTQB, RealFASTQB2 and CrossRun are the second real run and its
 	// comparison with the first (-real-fastq-b).
 	RealFASTQB  string            `json:"real_fastq_b,omitempty"`
@@ -616,7 +623,7 @@ func loadReal(path, path2 string, n int) (*testing.SyntheticData, error) {
 func runAll(f *testing.E2EFramework, platforms []testing.SequencingPlatform, args *CommandLineArgs) *Report {
 	start := time.Now()
 	report := &Report{StartedAt: start, Seed: args.seed, Quick: args.quick, ReadsPerSet: args.readsPerSet(),
-		Paired: args.pairedRun(), Bases: basesOf(args), IlluminaProfile: args.illuminaProfile, RealFASTQ: args.realFASTQ, RealFASTQ2: args.realFASTQ2,
+		Paired: args.pairedRun(), Bases: basesOf(args), IlluminaProfile: args.illuminaProfile, IlluminaChannels: args.illuminaChannels, RealFASTQ: args.realFASTQ, RealFASTQ2: args.realFASTQ2,
 		RealFASTQB: args.realFASTQB, RealFASTQB2: args.realFASTQB2}
 
 	var real *testing.SyntheticData
@@ -667,7 +674,7 @@ func runPlatform(f *testing.E2EFramework, platform testing.SequencingPlatform, r
 		c.Seed = seed
 		c.ReferencePath, c.ReferenceRegion = args.reference, args.region
 		if c.EnginePlatform == "illumina" {
-			c.IlluminaProfile = args.illuminaProfile
+			c.IlluminaProfile, c.IlluminaChannels = args.illuminaProfile, args.illuminaChannels
 		}
 		if reads > 0 {
 			c.Reads = reads
@@ -932,6 +939,9 @@ func printReport(w io.Writer, r *Report, args *CommandLineArgs) {
 	fmt.Fprintf(w, "Generated bases: %s\n", r.Bases)
 	if r.IlluminaProfile != "" {
 		fmt.Fprintf(w, "Illumina profile: %s\n", r.IlluminaProfile)
+	}
+	if r.IlluminaChannels != "" {
+		fmt.Fprintf(w, "Illumina channels: %s\n", r.IlluminaChannels)
 	}
 
 	fmt.Fprintln(w, "\nREADS (computed from the generated FASTQ)")

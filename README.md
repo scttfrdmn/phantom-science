@@ -37,6 +37,19 @@ on `main` but not in a tagged release yet.
   - qualities that depend on the read's bases (since 0.12.0): each read
     class's low-bin probabilities follow the 4-base context, as in the real
     run (for example, Q25 is 2.5 times as likely after TT as after CA);
+  - per-read channel strengths (since 0.17.0): on the two-colour chemistry
+    A shows in both dye channels, C in one, T in the other and G in
+    neither, and each read's low calls lean to the bases of the channel its
+    cluster shows weakly, the two mates alike. Fitted to each profile's
+    run(s): a read's low calls are as uneven over its bases as in the run
+    (mean chi-square 4.7–6.7 against the pooled runs' 4.9–6.2, and 2.2–3.3
+    without), the mates' lean correlates 0.133 (run 0.146), and read 2's G
+    calls are as poor as the run's. The pair classifier against a
+    profile's own run falls by 0.012–0.022, and `novaseq6000-pooled`'s
+    against the never-fitted runs by 0.006–0.015
+    (`scripts/acceptance/illumina_channels.sh`). This changes default
+    output; `illumina.channels: none` (`--illumina-channels none`) turns it
+    off (it costs about 5 % more CPU);
   - substitutions at the measured, cycle-dependent rates of each bin (for
     DRR276626: Q37 3.2e-4; Q25 0.07–0.25%; Q11 2.9–8.3%) with the measured substitution
     spectrum (C→A and G→T dominate); Q2 bases are `N`.

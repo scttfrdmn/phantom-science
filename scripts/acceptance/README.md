@@ -16,6 +16,7 @@ is missing.
 | `illumina_indels.sh` | Illumina indel error rates where mates overlap (three fitted runs, their pool, three held-out runs), the fit of the indel model, and the closed loop on generated reads | #30 | Run 2026-10-25: results in `calibrate/illumina/results/indels/` (see below) |
 | `illumina_gcbias.sh` | Library GC bias: fragment GC of real pairs against reads generated without the bias, each profile's fit, the closed loop, the never-fitted runs at their own insert sizes, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/gcbias/` (see below) |
 | `illumina_readthrough.sh` | Adapter read-through of short inserts and read-2 failures: each run's share and calls, each profile's fit, the closed loop, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/readthrough/` (see below) |
+| `illumina_channels.sh` | Channel strengths: how unevenly each read's low calls fall on its bases and how alike the mates are, against reads generated without the effect; each profile's fit and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-04: results in `calibrate/illumina/results/channels/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -540,3 +541,67 @@ with `signal --truth true.fa` (keyed by read ID). The signal is then made
 from the true molecule, and the identity measures Dorado alone. Non-UUID
 read IDs are mapped to version-5 UUIDs; the original ID is kept in `truth.fa`
 as `source=<id>`.
+
+## illumina_channels.sh (#36)
+
+```sh
+scripts/acceptance/illumina_channels.sh hg38.primary.fa
+```
+
+Measures, read by read, how the Q11 and Q25 calls of the runs of `RUNS`
+(the profiles' three runs and the three never-fitted ones; the first
+200,000 pairs of each, streamed from ENA) fall on A, C, G and T. On the
+NovaSeq's two-colour chemistry A shows in both dye channels, C in one, T
+in the other and G in neither, and a cluster that shows one channel weakly
+has its low calls on the bases that need it. `illumina_stats.py channel`
+writes, per set:
+- `channel.tsv`: by mate, read class (assigned with the profile's
+  classes), read GC bin and lower bin, the moments of each read's log
+  ratios of low calls at C, T and G to A over what its base counts give,
+  and each base's low calls and bases;
+- `channel_pairs.tsv`: the same moments for pairs, with the products of
+  the two mates' ratios;
+- `channel_summary.tsv`: by mate and stratum of low calls, the mean
+  chi-square of a read's low calls over its bases, and the variance of
+  their share on C and G over its binomial value;
+- `channel_transitions.tsv`: how often each lower bin repeats at the next
+  cycle.
+
+Reads generated without the effect (`illumina.channels none`,
+`nobias-PROFILE`) have only the counting and context spread, so the run's
+excess over them is the effect. `fit_channel.py fit` fits each profile
+(`illumina.ChannelEffect`: per class a covariance of the read's two
+channel values, their slopes in the read's GC and per-bin offsets; per bin
+a scale; the mates' correlation; and the stickiness refitted with them),
+and writes `internal/genomics/illumina/profile_channel.go`. Then:
+- **Refine** (`REFINE` rounds, default 3): reads generated with the fit
+  (`generated-PROFILE`) are measured, and `fit_channel.py refine` corrects
+  each parameter by the gap to the run.
+- **Closed loop:** `fit_channel.py compare` writes `channel_compare.tsv`
+  (mean chi-square, variance ratio, mates' correlation, by mate and
+  stratum) and `channel_rates.tsv` (each base's low-call rate, repeats of
+  each lower bin).
+- **Classifiers:** `run_e2e_tests` without and with the effect for each
+  profile against its run(s), and `novaseq6000-pooled` against the
+  never-fitted runs (`classifier_channels.tsv`, `classifiers/`).
+
+`TestCalibration_ChannelIsTheFit` and `TestCalibration_ChannelClosedLoop`
+check the profiles against these tables. A run takes about 30 minutes on
+14 cores once the reads are downloaded.
+
+| Pooled runs, reads with 5–79 low calls | Run | Without | With |
+|---|---|---|---|
+| Mean chi-square over the bases | 4.9–6.2 | 2.2–3.3 | 4.7–6.7 |
+| Variance of the C+G share / binomial | 1.7–3.1 | 0.7–0.9 | 1.6–3.5 |
+| Mates' correlation | 0.146 | 0.003 | 0.133 |
+| Read 2 G low-call rate | 0.109 | 0.103 | 0.110 |
+
+| Pair classifier | Without | With |
+|---|---|---|
+| novaseq6000-drr394916 on DRR394916 | 0.564 | 0.542 |
+| novaseq6000-drr276626 on DRR276626 | 0.536 | 0.524 |
+| novaseq6000-err15600747 on ERR15600747 | 0.572 | 0.552 |
+| novaseq6000-pooled on DRR260182 (never fitted) | 0.597 | 0.583 |
+| novaseq6000-pooled on SRR30646135 (never fitted) | 0.651 | 0.645 |
+| novaseq6000-pooled on ERR12737258 (never fitted) | 0.612 | 0.597 |
+| novaseq6000-pooled on its three runs | 0.601–0.692 | 0.595–0.687 |

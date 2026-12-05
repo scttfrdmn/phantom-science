@@ -189,7 +189,7 @@ func TestIndels_MateIsFragmentEndWithErrors(t *testing.T) {
 		frag := repeatBases(src, L+i%200)
 		for _, mate := range []int{1, 2} {
 			r := rand.New(rand.NewPCG(uint64(i), uint64(mate))) // #nosec G404 -- test stream
-			seq, qual, edits := p.mate(r, frag, L, mate, -1)
+			seq, qual, edits := p.mate(r, frag, L, mate, illumina.ReadDraw{Class: -1})
 			if len(seq) != L || len(qual) != L {
 				t.Fatalf("fragment %d mate %d: %d bases, %d qualities, want %d", i, mate, len(seq), len(qual), L)
 			}

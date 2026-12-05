@@ -118,6 +118,9 @@ type PlatformConfig struct {
 	// novaseq6000-pooled, with lognormal 455 ± 100 inserts; set, the profile's own
 	// inserts).
 	IlluminaProfile string
+	// IlluminaChannels is SequencerConfig.Illumina.Channels: empty or
+	// "profile" (the profile's channel strengths), or "none".
+	IlluminaChannels string
 
 	// ReferencePath and ReferenceRegion are SequencerConfig.ReferencePath
 	// and ReferenceRegion: with a reference FASTA every read is a fragment
@@ -161,7 +164,7 @@ func (c *PlatformConfig) sequencerConfig() types.SequencerConfig {
 		Population:             c.Population,
 		ErrorModel:             types.ErrorModelSpec{Tier: c.ErrorTier},
 		ReadLengthDistribution: c.ReadLengthDistribution,
-		Illumina:               types.IlluminaSpec{QualityModel: c.IlluminaQualityModel, Profile: c.IlluminaProfile},
+		Illumina:               types.IlluminaSpec{QualityModel: c.IlluminaQualityModel, Profile: c.IlluminaProfile, Channels: c.IlluminaChannels},
 		ReferencePath:          c.ReferencePath,
 		ReferenceRegion:        c.ReferenceRegion,
 		PairedEnd:              c.PairedEnd,
@@ -206,6 +209,7 @@ func (c *PlatformConfig) AlternativeQualityModel() *PlatformConfig {
 		} else {
 			out.IlluminaQualityModel = types.IlluminaQualityLinear
 			out.IlluminaProfile = "" // profiles are binned models
+			out.IlluminaChannels = ""
 		}
 	}
 	return out

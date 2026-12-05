@@ -84,6 +84,30 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       cycle, base and quality value, readthrough_read2_failure_reads.tsv
       each one's called bases other than G.
 
+  channel OUTDIR R1.fastq R2.fastq FIT.tsv
+      Channel strengths (#36): how the low calls of a read fall on its A, C,
+      G and T, read by read. For each read with each base CHANNEL_MIN_BASES
+      or more times and a low call (a lower bin of FIT.tsv's classes; all
+      of them, and each alone), d = (l_C - l_A, l_T - l_A, l_G - l_A) with
+      l_b = log((o_b + 1/2) / (n_b t / n + 1/2)), o_b its low calls at base
+      b, n_b its bases b, t its low calls and n its bases (a cycle of the
+      head, fit.tsv head_cycles, is left out). channel.tsv: the reads'
+      count, sums of d and of its products, by mate, read class (the most
+      probable of FIT.tsv's, as in context), read GC bin (CHANNEL_GC edges)
+      and selection; channel_pairs.tsv: the same for pairs with both mates
+      measured (all lower bins), by read 1's class, with the sums of the
+      products of the two mates' d (x_), and of each mate's own (p1_, p2_).
+      CHANNEL_MIN_BASES is the least count of each base; the d of the
+      columns are cg = l_C - l_A, tg = l_T - l_A and gg = l_G - l_A, and
+      s_read_gc sums the reads' GC; o_ and n_ are the low calls and bases
+      of each base of all the cell's reads (those without d too).
+      channel_summary.tsv, by mate and
+      stratum of low calls: the mean over reads of sum_b (o_b - e_b)^2 /
+      e_b (e_b = n_b t / n), and the variance over reads of the share of
+      low calls on C and G less the read's GC, over its binomial value.
+      channel_transitions.tsv, by mate and lower bin: the adjacent cycles
+      (all of them) from a call in the bin, and how many of them stay in it.
+
 All output is tab-separated with a header line.
 """
 
@@ -415,6 +439,141 @@ def context_stats(outdir, paths, fit_path):
         ["mate", "gc_bin", "gc_from", "homopolymer", "reads"] + [f"class{k}" for k in range(nk)],
         [[m, b, fmt(b / GC_BINS), h, v[0]] + [fmt(x) for x in v[1:]] for (m, b, h), v in sorted(gcs.items())],
     )
+
+
+# ---------------------------------------------------------------- channel
+
+CHANNEL_MIN_BASES = 10
+CHANNEL_GC = (0.30, 0.35, 0.40, 0.45, 0.50, 0.55)
+CHANNEL_STRATA = ((5, 19), (20, 39), (40, 79), (80, 10**6))
+BASE4 = {"A": 0, "C": 1, "G": 2, "T": 3}
+
+
+def channel_d(n, o):
+    """d of a read with bases n and low calls o (A, C, G, T), or None."""
+    t = sum(o)
+    if t == 0 or min(n) < CHANNEL_MIN_BASES:
+        return None
+    r = t / sum(n)
+    lr = [math.log((o[b] + 0.5) / (n[b] * r + 0.5)) for b in range(4)]
+    return (lr[1] - lr[0], lr[3] - lr[0], lr[2] - lr[0])
+
+
+def moment_add(acc, d, gc):
+    acc[0] += 1
+    for i in range(3):
+        acc[1 + i] += d[i]
+    k = 4
+    for i in range(3):
+        for j in range(i, 3):
+            acc[k] += d[i] * d[j]
+            k += 1
+    acc[10] += gc
+
+
+def channel_stats(outdir, paths, fit_path):
+    lower, fits = read_classes(fit_path)
+    heads = read_heads(fit_path)
+    sels = ["low"] + [f"Q{q}" for q in lower]
+    sel_chars = [{chr(33 + q) for q in lower}] + [{chr(33 + q)} for q in lower]
+    low_chars = [chr(33 + q) for q in lower]
+    acc = {}  # (mate, class, gc bin, selection) -> moments
+    pairs = {}  # read 1's class -> [n, d1 sums, d2 sums, d1 d2 products (9)]
+    summ = {}  # (mate, stratum) -> [reads, chi2 sum, sum of x, sum of x^2, binomial sum]
+    trans = {}  # (mate, lower-bin char) -> [adjacent cycles from it, of them the same]
+    per_mate = []
+    for mate, path in enumerate(paths, start=1):
+        classes, lam = fits[mate]
+        h = heads[mate]
+        cache = {}
+        out = []
+        for s, q in fastq_records(path):
+            key = tuple(q.count(ch, h) for ch in low_chars)
+            if key not in cache:
+                cache[key] = class_posterior(classes, lam, key)[1]
+            k = cache[key]
+            for ch in low_chars:
+                tr = trans.setdefault((mate, ch), [0, 0])
+                for c in range(1, len(q)):
+                    if q[c - 1] == ch:
+                        tr[0] += 1
+                        tr[1] += q[c] == ch
+            n = [0] * 4
+            os_ = [[0] * 4 for _ in sels]
+            for c in range(h, len(s)):
+                b = BASE4.get(s[c])
+                if b is None:
+                    continue
+                n[b] += 1
+                ch = q[c]
+                for i, cs in enumerate(sel_chars):
+                    if ch in cs:
+                        os_[i][b] += 1
+            tot = sum(n)
+            rgc = (n[1] + n[2]) / tot if tot else 0.0
+            gbin = sum(1 for e in CHANNEL_GC if rgc >= e)
+            ds = []
+            for i, sel in enumerate(sels):
+                d = channel_d(n, os_[i])
+                ds.append(d)
+                if tot == 0:
+                    continue
+                a = acc.setdefault((mate, k, gbin, sel), [0] * 19)
+                for b in range(4):
+                    a[11 + b] += os_[i][b]
+                    a[15 + b] += n[b]
+                if d is not None:
+                    moment_add(a, d, rgc)
+            out.append((k, ds[0]))
+            t = sum(os_[0])
+            if t and min(n) >= CHANNEL_MIN_BASES:
+                st = next((i for i, (lo, hi) in enumerate(CHANNEL_STRATA) if lo <= t <= hi), None)
+                if st is not None:
+                    e = [n[b] * t / tot for b in range(4)]
+                    chi = sum((os_[0][b] - e[b]) ** 2 / e[b] for b in range(4))
+                    gc = (n[1] + n[2]) / tot
+                    x = (os_[0][1] + os_[0][2]) / t - gc
+                    v = summ.setdefault((mate, st), [0, 0.0, 0.0, 0.0, 0.0])
+                    v[0] += 1
+                    v[1] += chi
+                    v[2] += x
+                    v[3] += x * x
+                    v[4] += gc * (1 - gc) / t
+        per_mate.append(out)
+    if len(per_mate) == 2 and len(per_mate[0]) == len(per_mate[1]):
+        for (k1, d1), (_, d2) in zip(*per_mate):
+            if d1 is None or d2 is None:
+                continue
+            a = pairs.setdefault(k1, [0] + [0.0] * 33)
+            a[0] += 1
+            for i in range(3):
+                a[1 + i] += d1[i]
+                a[4 + i] += d2[i]
+                for j in range(3):
+                    a[7 + 3 * i + j] += d1[i] * d2[j]
+                    a[16 + 3 * i + j] += d1[i] * d1[j]
+                    a[25 + 3 * i + j] += d2[i] * d2[j]
+    mom = ["n", "s_cg", "s_tg", "s_gg"] + [f"p_{a}_{b}" for a, b in
+                                            (("cg", "cg"), ("cg", "tg"), ("cg", "gg"), ("tg", "tg"), ("tg", "gg"), ("gg", "gg"))] + ["s_read_gc"]
+    mom += [f"o_{b}" for b in "ACGT"] + [f"n_{b}" for b in "ACGT"]
+    write_tsv(os.path.join(outdir, "channel.tsv"), ["mate", "class", "gc_bin", "selection"] + mom,
+              [[m, k, g, sel, a[0]] + [fmt(x, 10) for x in a[1:11]] + a[11:] for (m, k, g, sel), a in sorted(acc.items())])
+    names = ("cg", "tg", "gg")
+    write_tsv(os.path.join(outdir, "channel_pairs.tsv"),
+              ["class1", "n"] + [f"s1_{x}" for x in names] + [f"s2_{x}" for x in names]
+              + [f"x_{a}_{b}" for a in names for b in names] + [f"p1_{a}_{b}" for a in names for b in names]
+              + [f"p2_{a}_{b}" for a in names for b in names],
+              [[k, a[0]] + [fmt(x, 10) for x in a[1:]] for k, a in sorted(pairs.items())])
+    rows = []
+    for (m, st), v in sorted(summ.items()):
+        lo, hi = CHANNEL_STRATA[st]
+        mean = v[2] / v[0]
+        var = v[3] / v[0] - mean * mean
+        rows.append([m, bin_label(lo, hi + 1), v[0], fmt(v[1] / v[0]), fmt(mean), fmt(var / (v[4] / v[0]))])
+    write_tsv(os.path.join(outdir, "channel_transitions.tsv"), ["mate", "quality", "from", "same"],
+              [[m, ord(ch) - 33, v[0], v[1]] for (m, ch), v in sorted(trans.items())])
+    write_tsv(os.path.join(outdir, "channel_summary.tsv"),
+              ["mate", "low_calls", "reads", "mean_chi2", "mean_cg_excess", "cg_variance_ratio"], rows)
 
 
 # ---------------------------------------------------------------- pairs
@@ -1769,6 +1928,8 @@ def main(argv):
         indel_stats(outdir, sys.stdin)
     elif cmd == "readthrough" and len(argv) == 5:
         readthrough_stats(outdir, argv[3:5])
+    elif cmd == "channel" and len(argv) == 6:
+        channel_stats(outdir, argv[3:5], argv[5])
     elif cmd == "structure" and len(argv) in (5, 6):
         structure_stats(outdir, argv[3:5], *argv[5:])
     else:

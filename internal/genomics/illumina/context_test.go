@@ -317,21 +317,25 @@ type ctxTol struct {
 }
 
 // contextTol returns the tolerances of profile p, per mate. The other
-// NovaSeq runs' read 2 has poorer G calls than the model gives it (mean Q
-// of G 0.20 lower in DRR394916, 0.33 in ERR15600747, P(Q11) 11 % and 15 %
-// higher): like poly-G and the GC-rich reads, a read-level effect that the
-// model's classes, which do not depend on the sequence, do not carry; its
-// P(Q25) by context follows the measured one less closely too.
+// NovaSeq runs' read 2 has poorer G calls than the classes and contexts
+// give it (mean Q of G 0.20 lower in DRR394916, 0.33 in ERR15600747,
+// P(Q11) 11 % and 15 % higher). The channel effects (#36) bring it to 0.04
+// and 0.18 (P(Q11) 3 % and 8 %), but move read 1's G of ERR15600747 0.10
+// from the run's (0.04 without them), and read 2's P(Q25) by context
+// follows the run's a little less closely (r 0.77–0.91; ERR15600747 0.771
+// from 0.808, DRR276626 0.886 from 0.907 and its mean relative difference
+// 0.085 from 0.068): the channel factors move each base's level, and with
+// it every context of that base.
 func contextTol(p *Profile) [2]ctxTol {
 	if p == &profileDRR276626 {
 		return [2]ctxTol{
 			{0.05, 0.25, []float64{0.10, 0.04}, []float64{0.6, 0.95}, []float64{0.16, 0.08}},
-			{0.09, 0.25, []float64{0.12, 0.04}, []float64{0.25, 0.88}, []float64{0.26, 0.08}},
+			{0.09, 0.25, []float64{0.12, 0.04}, []float64{0.25, 0.88}, []float64{0.26, 0.09}},
 		}
 	}
 	return [2]ctxTol{
-		{0.07, 0.25, []float64{0.10, 0.04}, []float64{0.6, 0.95}, []float64{0.16, 0.08}},
-		{0.4, 0.25, []float64{0.18, 0.05}, []float64{0.25, 0.78}, []float64{0.26, 0.08}},
+		{0.11, 0.25, []float64{0.10, 0.04}, []float64{0.6, 0.95}, []float64{0.16, 0.08}},
+		{0.25, 0.25, []float64{0.12, 0.05}, []float64{0.25, 0.75}, []float64{0.26, 0.08}},
 	}
 }
 
@@ -350,11 +354,12 @@ func TestQualitiesFor_FrequenciesMatchTarget(t *testing.T) {
 		p    QualityParams
 		seq  []byte
 	}{
-		{"read 1 sample", Read1, humanBasesMate(sr, 151, 0)},
-		{"read 2 sample", Read2, humanBasesMate(sr, 151, 1)},
-		{"read 1 poly-A", Read1, []byte(strings.Repeat("A", 60) + string(humanBasesMate(sr, 91, 0)))},
-		{"read 2 GC-rich", Read2, []byte(strings.Repeat(string(gc), 5)[:151])},
-		{"read 1 with N, 40 bases", Read1, []byte("ACGTNACGTTTGGGNNCCAATTGGCCAAGGTTCCAGTCGA")},
+		// TargetFor leaves out the channel effects (channel_test.go).
+		{"read 1 sample", Read1.WithoutChannels(), humanBasesMate(sr, 151, 0)},
+		{"read 2 sample", Read2.WithoutChannels(), humanBasesMate(sr, 151, 1)},
+		{"read 1 poly-A", Read1.WithoutChannels(), []byte(strings.Repeat("A", 60) + string(humanBasesMate(sr, 91, 0)))},
+		{"read 2 GC-rich", Read2.WithoutChannels(), []byte(strings.Repeat(string(gc), 5)[:151])},
+		{"read 1 with N, 40 bases", Read1.WithoutChannels(), []byte("ACGTNACGTTTGGGNNCCAATTGGCCAAGGTTCCAGTCGA")},
 	} {
 		n := len(tc.seq)
 		nb := len(tc.p.Bins)

@@ -208,6 +208,9 @@ func (p *Profile) Validate() error {
 			}
 		}
 	}
+	if !(p.Pairs.ChannelCorr >= 0 && p.Pairs.ChannelCorr <= 1) {
+		return fmt.Errorf("%s: mate channel correlation %g", p.Name, p.Pairs.ChannelCorr)
+	}
 	if len(p.Stats.FracLower) != len(bins)-2 {
 		return fmt.Errorf("%s: %d lower-bin fractions for %d lower bins", p.Name, len(p.Stats.FracLower), len(bins)-2)
 	}
@@ -227,14 +230,22 @@ func (p *Profile) Params(mate int) QualityParams {
 var (
 	// Read1 is the default quality model of read 1 (of single-end reads
 	// too).
-	Read1 = profilePOOLED.Read1
+	Read1 QualityParams
 	// Read2 is the default quality model of read 2.
-	Read2 = profilePOOLED.Read2
+	Read2 QualityParams
 	// NovaSeqPairs couples the default models' read classes.
-	NovaSeqPairs = profilePOOLED.Pairs
+	NovaSeqPairs PairParams
 	// NovaSeqErrors is the default profile's substitution model.
-	NovaSeqErrors = profilePOOLED.Errors
+	NovaSeqErrors ErrorParams
 )
+
+// init sets the default models once the generated files' init functions
+// (profile_channel.go and the others, which sort before this file and so
+// run first) have completed the profiles.
+func init() {
+	Read1, Read2 = profilePOOLED.Read1, profilePOOLED.Read2
+	NovaSeqPairs, NovaSeqErrors = profilePOOLED.Pairs, profilePOOLED.Errors
+}
 
 // linearErrors is the substitution model of the linear quality model
 // (ApplyErrors): novaseq6000-drr276626's, the default profile when the

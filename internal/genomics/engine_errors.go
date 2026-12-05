@@ -9,13 +9,13 @@ package genomics
 //     (1, or 2 for the second read of a pair). seq is the read's bases in
 //     sequencing orientation (len(seq) == n) before sequencing errors, or
 //     nil where qualities are drawn before the bases (the legacy flows of
-//     ONT and linear Illumina qualities). class is the read's quality class
-//     drawn for the pair (pairClasses), or -1 for the model to draw it. It
-//     must draw only from r.
-//   - pairClasses is called once per output stream and returns nil, or a
-//     function that draws both mates' quality classes of one pair from r
-//     (the pair's shared stream), so that the R1 and R2 files regenerate
-//     the same classes.
+//     ONT and linear Illumina qualities). d is what the pair drew for the
+//     read (pairDraws): its quality class and channel values, or Class -1
+//     for the model to draw them. It must draw only from r.
+//   - pairDraws is called once per output stream and returns nil, or a
+//     function that draws both mates' quality classes of one pair, and
+//     their channel values, from r (the pair's shared stream), so that the
+//     R1 and R2 files regenerate the same draws.
 //   - errorModel is called once per output stream and returns a function
 //     applied to every read after variant injection and trimming, before the
 //     header is formatted. It receives the read's bases and Phred qualities
@@ -35,7 +35,10 @@ package genomics
 //     novaseq6000-pooled, three runs pooled, #36) and drawn
 //     given the read's bases (each cycle's Q11 and
 //     Q25 probabilities depend on its 4-base context, #35; the two reads of
-//     a pair draw their quality classes together, #35), and with errors
+//     a pair draw their quality classes together, #35; each read draws how
+//     weakly its cluster shows each dye channel, and its calls at the bases
+//     of the weak channel get more of the lower bins, the mates alike, #36:
+//     illumina.ChannelEffect, illumina.channels), and with errors
 //     "quality" (the default for binned)
 //     substitutions at the measured rate of each bin and cycle, with the
 //     measured spectrum, Q2 bases written as N, and indel errors at the
@@ -200,21 +203,21 @@ func (e *Engine) binnedQualities() bool {
 
 // qualityModel returns the quality generator for reads without HMM
 // qualities (and, for binned Illumina qualities, for every read).
-func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate, class int) []byte, error) {
+func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate int, d illumina.ReadDraw) []byte, error) {
 	m, err := e.tierModel()
 	if err != nil {
 		return nil, err
 	}
 	if m != nil {
-		return func(r *rand.Rand, _ []byte, n, _, _ int) []byte { return m.Qualities(r, n) }, nil
+		return func(r *rand.Rand, _ []byte, n, _ int, _ illumina.ReadDraw) []byte { return m.Qualities(r, n) }, nil
 	}
 	if e.binnedQualities() {
 		prof, err := e.illuminaProfile()
 		if err != nil {
 			return nil, err
 		}
-		r1, r2 := prof.Read1, prof.Read2
-		return func(r *rand.Rand, seq []byte, n, mate, class int) []byte {
+		r1, r2 := e.mateParams(prof)
+		return func(r *rand.Rand, seq []byte, n, mate int, d illumina.ReadDraw) []byte {
 			q := r1
 			if mate == 2 {
 				q = r2
@@ -222,11 +225,11 @@ func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate, class i
 			if len(seq) != n {
 				return q.Qualities(r, n)
 			}
-			return q.QualitiesForClass(r, seq, class)
+			return q.QualitiesForDraw(r, seq, d)
 		}, nil
 	}
 	base, decay := e.config.BaseQuality, e.config.QualityDecay
-	return func(_ *rand.Rand, _ []byte, n, _, _ int) []byte {
+	return func(_ *rand.Rand, _ []byte, n, _ int, _ illumina.ReadDraw) []byte {
 		q := make([]byte, n)
 		for i := range q {
 			v := base - int(float64(i)*decay)
@@ -242,10 +245,22 @@ func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate, class i
 	}, nil
 }
 
-// pairClasses returns the draw of a pair's two quality classes, or nil when
-// the mates' qualities are drawn independently (single-end reads, models
-// other than binned Illumina qualities). It draws one value from r.
-func (e *Engine) pairClasses() func(r *rand.Rand) [2]int {
+// mateParams returns the binned quality models of the two mates of prof:
+// without their channel effects when illumina.channels is "none" (#36).
+func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, illumina.QualityParams) {
+	r1, r2 := prof.Read1, prof.Read2
+	if e.config.Illumina.Channels == types.IlluminaChannelsNone {
+		r1, r2 = r1.WithoutChannels(), r2.WithoutChannels()
+	}
+	return r1, r2
+}
+
+// pairDraws returns the draw of a pair's two quality classes and, when
+// the mates have channel effects, their channel values
+// (illumina.PairParams.Draw), or nil when the mates' qualities are drawn
+// independently (single-end reads, models other than binned Illumina
+// qualities). It draws from r.
+func (e *Engine) pairDraws() func(r *rand.Rand) [2]illumina.ReadDraw {
 	if !e.config.PairedEnd || !e.binnedQualities() {
 		return nil
 	}
@@ -253,11 +268,9 @@ func (e *Engine) pairClasses() func(r *rand.Rand) [2]int {
 	if err != nil || !prof.Pairs.Coupled() {
 		return nil // an unknown profile fails in qualityModel
 	}
-	pp := prof.Pairs
-	return func(r *rand.Rand) [2]int {
-		k1, k2 := pp.Classes(r.Float64())
-		return [2]int{k1, k2}
-	}
+	r1, r2 := e.mateParams(prof)
+	pp, channels := prof.Pairs, r1.HasChannels() || r2.HasChannels()
+	return func(r *rand.Rand) [2]illumina.ReadDraw { return pp.Draw(r, channels) }
 }
 
 // errorModel returns the sequencing-error model, or nil for none: the ONT
