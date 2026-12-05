@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	Version   = "0.16.0"
-	BuildDate = "2026-12-03"
+	Version   = "0.17.0"
+	BuildDate = "2026-12-05"
 )
 
 // rootCmd represents the base command when called without any subcommands

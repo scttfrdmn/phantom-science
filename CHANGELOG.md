@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-05
+
 ### Added
 - Library GC bias (#36): `illumina.gc_bias` (`--illumina-gc-bias profile|none`). With `--reference`, paired-end fragments are kept by their GC, as the library of the profile's run kept them; a rejected fragment is redrawn at the same insert size. As with the insert size, the bias applies when a profile is named, so default output does not change.
   - Method: `scripts/acceptance/illumina_gcbias.sh`, `illumina_stats.py gc` and `fit_gc.py`. Measured on proper pairs aligned to GRCh38, the GC of each fragment's reference bases is compared with reads generated without the bias, aligned and filtered the same way; the smoothed ratio is the bias.
@@ -705,7 +707,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Basic FASTQ file generation with a flag-based command-line interface and sequencer configuration files.
 
-[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.13.0...v0.14.0
