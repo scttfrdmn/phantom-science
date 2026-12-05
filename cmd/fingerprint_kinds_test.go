@@ -397,7 +397,13 @@ func readFQ(t *testing.T, path string) [][3]string {
 
 // writeScenarioSpec writes a trio scenario spec (or, with ref set, a
 // proband-only one whose planted REF matches chr1 of the reference) whose
-// outputs go to dir.
+// outputs go to dir. The reference one is at coverage 4: two runs of a
+// small region share reads exactly by chance, and verify attributes a
+// file by exact matches only above ten times the decoy run's. At coverage
+// 10 a decoy shared 25.8 ± 4.2 of a mate's 400 reads, and with 40 or more
+// the run failed (1 of 200 local runs, and one CI run). A file's own
+// matches grow with the coverage, the chance ones with its square: at 4,
+// 4.2 ± 1.8 of 160.
 func writeScenarioSpec(t *testing.T, dir string, refBase byte) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -419,7 +425,7 @@ output:
 		alt := "ACGT"[(strings.IndexByte("ACGT", refBase)+1)%4]
 		spec = fmt.Sprintf(`phenotype:
   planted_variant: {chrom: chr1, pos: 4001, ref: %c, alt: %c, zygosity: heterozygous}
-sequencer: {platform: NovaSeq6000, coverage: 10, read_length: 100, paired_end: true}
+sequencer: {platform: NovaSeq6000, coverage: 4, read_length: 100, paired_end: true}
 output: {proband_fastq: %[3]s/p_R1.fastq, proband_fastq_r2: %[3]s/p_R2.fastq, ground_truth: %[3]s/truth.json}
 `, refBase, alt, dir)
 	}
