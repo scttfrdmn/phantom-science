@@ -572,8 +572,14 @@ How verification decides:
   exceed ten times both a uniform-random chance bound and the decoy run (the
   first candidate regenerated with a random seed). With a decoy run, it is
   also attributed when its exact or whole matches exceed ten times the
-  decoy's (and number at least 11). Scenario, transcriptome and signal checks
-  always run a decoy; generate checks do so with `--decoy`.
+  decoy's (and number at least 11), or when, read by read, the reads the
+  candidate reproduces (exactly, or whole) and the decoy does not outnumber
+  those the decoy reproduces and the candidate does not beyond chance (an
+  exact McNemar test at a nominal false-attribution rate of 1e-15). An
+  unrelated run reproduces as many of a file's reads as the decoy does, so
+  the reads both reproduce by chance cancel, at any depth. Scenario,
+  transcriptome and signal checks always run a decoy; generate checks do so
+  with `--decoy`.
 - **Measured:** 10,000 of 10,000 reads of each file of a 200,000-pair
   NovaSeq run matched the right customer (exact), and 0 of 10,000 matched the
   wrong one. After rewriting every quality to `F`, trimming 10 bases from each
@@ -591,12 +597,18 @@ How verification decides:
   `--max-files` (generate only) and `--max-regen-reads` bound the work. The
   chance bound assumes uniform-random sequence, so for `--reference` or HMM
   runs use `--decoy`. Reads sampled from a shared reference are reproduced
-  exactly by other runs too: in a 30x scenario over a 100 kb reference, a
-  decoy run reproduced 9 % of reads exactly, so attribution needs nearly
-  every read exact, and trimmed reads from such runs are not attributed. A
-  transcriptome or reference run is attributed by exact or whole reads only,
-  which needs at least 11 of them. Signal matches only while its raw samples
-  are unchanged: re-digitised, filtered or resampled signal does not match.
+  exactly by other runs too, more of them the deeper the run and the
+  smaller the region: a decoy run reproduced 18 % of the reads of a 30x
+  scenario over 50 kb exactly, and 76 % at 300x (`generate --region` over
+  5 kb at 60x and 300x: 18 % and 56 %; over 2 kb at 600x, 68 %). Such
+  files are attributed by the reads only their own run reproduces, the
+  reads with sequencing errors: at 10x to 600x, as written and trimmed by
+  5 bases at each end, every file was attributed to its run, and none of
+  186 to an unrelated run (#47). A transcriptome or reference run is
+  attributed by exact or whole reads only, which needs at least 11 of them
+  (or 50 that only its run reproduces). Signal matches only while its raw
+  samples are unchanged: re-digitised, filtered or resampled signal does
+  not match.
   Each candidate and decoy is a full regeneration (about a minute for
   100,000 cDNA reads). Scenario runs are verified with a build that has the
   `scenario` command (not `-tags release`).

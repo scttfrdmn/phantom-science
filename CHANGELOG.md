@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Classifiers: every classifier moves by −0.0022 to +0.0032, within its noise.
   - Costs and limits: DRR260182's GC-rich reads are poorer by less than the pooled runs', so the pooled effect takes it 0.02 further from its curve; two never-fitted runs' GC-poor reads are barely poorer, if at all (0.93–1.05). Reads with a run take their weights whatever their GC. Generation takes about 7 % more CPU.
 
+### Fixed
+- `verify` could not attribute reference runs at depth (#47): two runs of a configuration over a small region reproduce many of each other's reads exactly by chance, and a file was attributed by exact or whole matches only above ten times a decoy run's. The decoy's exact share was 18 % for a `scenario --reference` run at 30x over its 50 kb window, 46 % at 100x and 76 % at 300x, so no such file was attributed, even to the run that made every read of it (the issue estimated 3 % at 30x). Each match now records every read's outcome, and with a decoy run a file is also attributed by a paired test: the reads the candidate reproduces (exactly, or whole) and the decoy does not, against those the decoy reproduces and the candidate does not, by an exact McNemar test at a nominal false-attribution rate of 1e-15. An unrelated run is another run of the configuration with an unrelated seed, so the reads both reproduce by chance cancel. Measured on scenarios at 10x, 30x and 100x over 8 kb and 30x, 100x and 300x over 50 kb, and `generate --region` at 60x and 300x over 5 kb and 600x over 2 kb: every file was attributed to its run, as written and trimmed by 5 bases at each end, and none of 186 to an unrelated run (smallest p 0.001; the statistic's variance 1.12 times the binomial's). The verdict line gives the paired counts. The count tests are unchanged, so nothing they attributed is lost.
+
 ## [0.17.0] - 2026-12-05
 
 ### Added

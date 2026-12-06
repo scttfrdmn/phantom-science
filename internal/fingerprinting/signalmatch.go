@@ -160,6 +160,7 @@ func (m *SignalMatcher) Results() []FileMatch {
 				f.Whole++
 			}
 		}
+		f.Outcomes = append(f.Outcomes, outcome(r.exact, r.found, r.slots))
 	}
 	return out
 }

@@ -397,13 +397,11 @@ func readFQ(t *testing.T, path string) [][3]string {
 
 // writeScenarioSpec writes a trio scenario spec (or, with ref set, a
 // proband-only one whose planted REF matches chr1 of the reference) whose
-// outputs go to dir. The reference one is at coverage 4: two runs of a
-// small region share reads exactly by chance, and verify attributes a
-// file by exact matches only above ten times the decoy run's. At coverage
-// 10 a decoy shared 25.8 ± 4.2 of a mate's 400 reads, and with 40 or more
-// the run failed (1 of 200 local runs, and one CI run). A file's own
-// matches grow with the coverage, the chance ones with its square: at 4,
-// 4.2 ± 1.8 of 160.
+// outputs go to dir. The reference one is at coverage 30: two runs of a
+// small region share many reads exactly by chance (a decoy run about 20 %
+// of the 1,200 reads of a mate over the 8 kb reference), beyond the ten
+// times the decoy's that the count tests need (#47), so it is attributed
+// by the paired test.
 func writeScenarioSpec(t *testing.T, dir string, refBase byte) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -425,7 +423,7 @@ output:
 		alt := "ACGT"[(strings.IndexByte("ACGT", refBase)+1)%4]
 		spec = fmt.Sprintf(`phenotype:
   planted_variant: {chrom: chr1, pos: 4001, ref: %c, alt: %c, zygosity: heterozygous}
-sequencer: {platform: NovaSeq6000, coverage: 4, read_length: 100, paired_end: true}
+sequencer: {platform: NovaSeq6000, coverage: 30, read_length: 100, paired_end: true}
 output: {proband_fastq: %[3]s/p_R1.fastq, proband_fastq_r2: %[3]s/p_R2.fastq, ground_truth: %[3]s/truth.json}
 `, refBase, alt, dir)
 	}
@@ -503,11 +501,16 @@ func TestScenarioFingerprint(t *testing.T) {
 
 	// A reference scenario is regenerated only with that reference.
 	ref, seqs := writeCmdReference(t)
-	dir := filepath.Join(base, "ref")
-	if _, stderr, err := runCLI(t, "scenario", "--spec", writeScenarioSpec(t, dir, seqs["chr1"][4000]), "--reference", ref,
-		"--config", fpConfig(t, keyFile, "ACME", "ref_1", `"sample_name":"P","lane":1,"read_length":100,"seed":3,`)); err != nil {
-		t.Fatalf("reference scenario: %v\n%s", err, stderr)
+	refRun := func(name, customer string) string {
+		t.Helper()
+		dir := filepath.Join(base, name)
+		if _, stderr, err := runCLI(t, "scenario", "--spec", writeScenarioSpec(t, dir, seqs["chr1"][4000]), "--reference", ref,
+			"--config", fpConfig(t, keyFile, customer, "ref_1", `"sample_name":"P","lane":1,"read_length":100,"seed":3,`)); err != nil {
+			t.Fatalf("reference scenario: %v\n%s", err, stderr)
+		}
+		return dir
 	}
+	dir := refRun("ref", "ACME")
 	refMan := filepath.Join(dir, manifest.FileName)
 	rm := checkPrivateManifest(t, refMan, "ACME", "ref_1", 3, ref, filepath.Dir(ref))
 	if rm.Reference == nil || rm.Reference.Name != "ref.fa" {
@@ -522,8 +525,14 @@ func TestScenarioFingerprint(t *testing.T) {
 		t.Errorf("with another reference: %v", err)
 	}
 	out, err := verifyKinds(t, []string{r1, filepath.Join(dir, "p_R2.fastq")}, cli.VerifyOptions{KeyFile: keyFile, Manifests: []string{refMan}, References: []string{other, ref}})
-	if err != nil || strings.Count(out, "✅") != 2 || !strings.Contains(out, "decoy run") {
+	if err != nil || strings.Count(out, "✅") != 2 || !strings.Contains(out, "decoy run") || !strings.Contains(out, "reproduced here only / by the decoy only") {
 		t.Errorf("with the reference: %v\n%s", err, out)
+	}
+	// Another customer's run of the same scenario reproduces as many of
+	// the reads by chance as the decoy does, and is not attributed.
+	wrong := filepath.Join(refRun("ref-beta", "BETA"), manifest.FileName)
+	if out, err := verifyKinds(t, []string{r1}, cli.VerifyOptions{KeyFile: keyFile, Manifests: []string{wrong}, References: []string{ref}}); err == nil || strings.Contains(out, "✅") {
+		t.Errorf("another customer's reference scenario: %v\n%s", err, out)
 	}
 }
 

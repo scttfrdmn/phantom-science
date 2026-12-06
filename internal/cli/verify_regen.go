@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -344,10 +345,20 @@ func regenConfig(c types.SequencerConfig, seed uint64) types.SequencerConfig {
 // with fewer reads).
 const minMatches = 3
 
+// pairedAlpha is the paired tests' nominal false-attribution rate: the
+// chance that a run unrelated to the file passes one of them if its reads
+// were independent. They are a little over-dispersed (over 180 unrelated
+// scenario runs at 10x to 300x, the paired statistic's variance was 1.12
+// times the binomial's, 1.44 at most for one depth and region), so the
+// rate is set low enough that at twice the binomial variance it is still
+// below 1e-8; a candidate's own reads pass with room to spare (the
+// fewest, 72 trimmed reads at 10x over 8 kb, at 2e-22).
+const pairedAlpha = 1e-15
+
 // attributed reports whether f, a suspect file's matches against a
 // candidate, attributes the file to it given the decoy run's matches d (nil
-// without a decoy). Each test compares a count of matched reads with a
-// background and needs at least minMatches reads (or every read of a
+// without a decoy). Each count test compares a count of matched reads with
+// a background and needs at least minMatches reads (or every read of a
 // smaller file) and more than ten times the background; any test suffices:
 //
 //   - all matches, against the larger of the uniform-random chance bound
@@ -355,7 +366,11 @@ const minMatches = 3
 //   - with a decoy run, exact matches against the decoy run's exact
 //     matches, and whole matches (every sampled k-mer or window found;
 //     FileMatch.Whole) against the decoy run's whole matches, each
-//     background at least 1 (so at least 11 reads).
+//     background at least 1 (so at least 11 reads);
+//   - with a decoy run, the paired tests (pairedAttributed): the reads the
+//     candidate reproduces exactly and the decoy does not, against those
+//     the decoy reproduces and the candidate does not, and likewise for
+//     whole reads.
 //
 // The decoy tests are needed because reads sampled from shared sequence (a
 // reference, transcripts) are contained in any run of the configuration,
@@ -363,7 +378,10 @@ const minMatches = 3
 // exactly, or every sampled k-mer of a trimmed read with its sequencing
 // errors, takes the run that made it. The floor of 1 allows for the few
 // reads two runs share by chance: the decoy run measures that rate from
-// one sample.
+// one sample. That share grows with depth and falls with the region's
+// length (a scenario at 30x over 50 kb: 18 % of reads exact in a decoy;
+// at 300x, 76 %), so beyond 10 % the count tests cannot attribute even a
+// file every read of which its run reproduces (#47); the paired tests can.
 func attributed(f fingerprinting.FileMatch, d *fingerprinting.FileMatch) bool {
 	if f.Checked == 0 {
 		return false
@@ -382,7 +400,46 @@ func attributed(f fingerprinting.FileMatch, d *fingerprinting.FileMatch) bool {
 		return false
 	}
 	return test(f.Exact, max(f.ExpectedChance, float64(d.Exact), 1), minMatches) ||
-		test(f.Whole, max(f.ExpectedChance, float64(d.Whole), 1), minMatches)
+		test(f.Whole, max(f.ExpectedChance, float64(d.Whole), 1), minMatches) ||
+		pairedAttributed(f, *d, fingerprinting.OutcomeExact) || pairedAttributed(f, *d, fingerprinting.OutcomeWhole)
+}
+
+// pairedAttributed reports whether the reads with outcome o against the
+// candidate and not against the decoy (a) outnumber those with it against
+// the decoy and not the candidate (b) beyond chance: at least minMatches,
+// and P(X >= a) <= pairedAlpha for X ~ Binomial(a + b, 1/2). A run
+// unrelated to the file is, like the decoy, another run of the
+// configuration with an unrelated seed, so each suspect read is as likely
+// to be reproduced by either: of the reads only one of them reproduces,
+// each is the candidate's with probability 1/2 (an exact McNemar test).
+// Reads both reproduce, the chance ones, do not count, so the test holds
+// at any depth while the candidate's own reads with sequencing errors are
+// reproduced by it alone.
+func pairedAttributed(f, d fingerprinting.FileMatch, o fingerprinting.ReadOutcome) bool {
+	a, b, ok := fingerprinting.Paired(f, d, o)
+	return ok && a >= minMatches && halfBinomialTail(a+b, a) <= pairedAlpha
+}
+
+// halfBinomialTail returns P(X >= k) for X ~ Binomial(n, 1/2).
+func halfBinomialTail(n, k int) float64 {
+	if k <= 0 {
+		return 1
+	}
+	if k > n {
+		return 0
+	}
+	// The terms C(n, i) 2^-n from i = k up, from the log of the first
+	// (each the one before times (n-i)/(i+1)), relative to it.
+	ln, _ := math.Lgamma(float64(n + 1))
+	lk, _ := math.Lgamma(float64(k + 1))
+	lr, _ := math.Lgamma(float64(n - k + 1))
+	first := ln - lk - lr - float64(n)*math.Ln2
+	sum, term := 0.0, 1.0
+	for i := k; i <= n && term > 1e-17*sum; i++ {
+		sum += term
+		term *= float64(n-i) / float64(i+1)
+	}
+	return math.Min(1, math.Exp(first+math.Log(sum)))
 }
 
 // reportFile writes the verdict for suspect file s and reports whether a
@@ -418,6 +475,11 @@ func reportFile(w io.Writer, s suspect, results []candidateResult, decoys map[ru
 	decoyNote := ""
 	if b.d != nil {
 		decoyNote = fmt.Sprintf("; decoy run %d (%d exact, %d whole)", b.d.Matched(), b.d.Exact, b.d.Whole)
+		ea, eb, ok1 := fingerprinting.Paired(b.f, *b.d, fingerprinting.OutcomeExact)
+		wa, wb, ok2 := fingerprinting.Paired(b.f, *b.d, fingerprinting.OutcomeWhole)
+		if ok1 && ok2 {
+			decoyNote += fmt.Sprintf("; reproduced here only / by the decoy only: %d / %d exact, %d / %d whole", ea, eb, wa, wb)
+		}
 	}
 	if b.ok {
 		fmt.Fprintf(w, "✅ %s: matches %s: %s%s\n", path, b.r.c.label, describe(b.f), decoyNote)

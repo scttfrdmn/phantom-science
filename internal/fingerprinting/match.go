@@ -64,10 +64,56 @@ type FileMatch struct {
 	// sampled from a shared reference genome; measure those with a decoy
 	// run instead.
 	ExpectedChance float64
+	// Outcomes holds each checked read's outcome, in the order its reads
+	// were added, so that the matches of the same suspect reads against two
+	// runs can be compared read by read (Paired).
+	Outcomes []ReadOutcome
 }
+
+// ReadOutcome is how one suspect read matched a regenerated run.
+type ReadOutcome uint8
+
+const (
+	// OutcomeExact: the read equals a regenerated read (either strand).
+	OutcomeExact ReadOutcome = 1 << iota
+	// OutcomeWhole: every sampled k-mer (or signal window) of the read
+	// occurs in the regenerated run; exact reads have it too.
+	OutcomeWhole
+)
 
 // Matched is the number of matching reads.
 func (f FileMatch) Matched() int { return f.Exact + f.Contained }
+
+// Paired returns, for f and g, the matches of the same suspect reads
+// against two runs, the reads with outcome o against f's run but not g's,
+// and against g's but not f's; ok is false unless both hold the same
+// number of read outcomes.
+func Paired(f, g FileMatch, o ReadOutcome) (onlyF, onlyG int, ok bool) {
+	if len(f.Outcomes) != len(g.Outcomes) || len(f.Outcomes) != f.Checked {
+		return 0, 0, false
+	}
+	for i, a := range f.Outcomes {
+		switch x, y := a&o != 0, g.Outcomes[i]&o != 0; {
+		case x && !y:
+			onlyF++
+		case y && !x:
+			onlyG++
+		}
+	}
+	return onlyF, onlyG, true
+}
+
+// outcome returns the outcome of a read with the given exact flag, found
+// slots and sampled slots.
+func outcome(exact bool, found uint32, slots uint8) ReadOutcome {
+	var o ReadOutcome
+	if exact {
+		o |= OutcomeExact | OutcomeWhole
+	} else if slots > 0 && popcount(found) == int(slots) {
+		o |= OutcomeWhole
+	}
+	return o
+}
 
 // Matcher matches suspect reads against a regenerated run.
 type Matcher struct {
@@ -204,6 +250,7 @@ func (m *Matcher) Results() []FileMatch {
 			}
 		}
 		f.ExpectedChance += chanceMatch(int(r.length), int(r.slots), p, m.regenReads)
+		f.Outcomes = append(f.Outcomes, outcome(r.exact, r.found, r.slots))
 	}
 	return out
 }

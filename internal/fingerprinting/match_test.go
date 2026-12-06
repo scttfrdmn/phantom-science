@@ -58,6 +58,12 @@ func TestMatcher(t *testing.T) {
 	if g := res[other]; g.ExpectedChance > 1e-20 || g.ExpectedChance < 0 {
 		t.Errorf("expected chance matches %g, want ~0 for random 150 bp reads", g.ExpectedChance)
 	}
+	// Per read, in AddRead order: exact reads are whole too, the trimmed
+	// read is whole, the edited one neither.
+	want := []ReadOutcome{OutcomeExact | OutcomeWhole, OutcomeExact | OutcomeWhole, OutcomeWhole, OutcomeExact | OutcomeWhole, 0}
+	if g := res[f]; len(g.Outcomes) != len(want) || string(g.Outcomes) != string(want) {
+		t.Errorf("suspect outcomes %v, want %v", g.Outcomes, want)
+	}
 	m.Reset()
 	if g := m.Results()[f]; g.Matched() != 0 || g.Checked != 5 {
 		t.Errorf("after Reset: %+v", g)
@@ -78,5 +84,25 @@ func TestCanonicalKmer(t *testing.T) {
 	s[5] = 'N'
 	if _, ok := canonicalKmer(s); ok {
 		t.Error("k-mer with N accepted")
+	}
+}
+
+// Paired counts, read by read, the reads with an outcome against one run
+// and not the other; files of other reads are not paired.
+func TestPaired(t *testing.T) {
+	const e, w = OutcomeExact | OutcomeWhole, OutcomeWhole
+	f := FileMatch{Checked: 6, Outcomes: []ReadOutcome{e, e, w, 0, e, w}}
+	g := FileMatch{Checked: 6, Outcomes: []ReadOutcome{e, 0, e, w, 0, 0}}
+	if a, b, ok := Paired(f, g, OutcomeExact); !ok || a != 2 || b != 1 {
+		t.Errorf("exact: %d, %d, %v; want 2 (reads 2 and 5), 1 (read 3)", a, b, ok)
+	}
+	if a, b, ok := Paired(f, g, OutcomeWhole); !ok || a != 3 || b != 1 {
+		t.Errorf("whole: %d, %d, %v; want 3 (reads 2, 5, 6), 1 (read 4)", a, b, ok)
+	}
+	if _, _, ok := Paired(f, FileMatch{Checked: 5, Outcomes: g.Outcomes[:5]}, OutcomeExact); ok {
+		t.Error("files of different reads paired")
+	}
+	if _, _, ok := Paired(FileMatch{Checked: 6}, g, OutcomeExact); ok {
+		t.Error("a file without outcomes paired")
 	}
 }
