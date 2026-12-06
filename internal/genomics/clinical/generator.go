@@ -382,6 +382,19 @@ func (g *ScenarioGenerator) writeReads(cfg types.SequencerConfig, opts genomics.
 	for i, w := range writers {
 		split.out[i] = w
 	}
+	// Positioned reads (a reference, or the scenario window) get a truth
+	// table of their origins next to the R1 file: read names carry none.
+	truth := ""
+	if opts.RefRegion != nil || cfg.ReferencePath != "" {
+		truth = truthTablePath(out.r1)
+		f, err := os.Create(truth) // #nosec G304 -- next to the scenario's FASTQ
+		if err != nil {
+			return 0, fmt.Errorf("creating %s: %w", truth, err)
+		}
+		files = append(files, f)
+		writers = append(writers, bufio.NewWriterSize(f, 64*1024))
+		opts.Truth = writers[len(writers)-1]
+	}
 	if err := engine.GenerateToWriter(split, opts); err != nil {
 		return 0, err
 	}
@@ -394,6 +407,9 @@ func (g *ScenarioGenerator) writeReads(cfg types.SequencerConfig, opts genomics.
 		}
 	}
 	files = nil
+	if truth != "" {
+		rec.addTruth(member, truth)
+	}
 	if strings.EqualFold(cfg.Output.Compression, "gzip") {
 		n := cfg.ReadsPerBatch * len(engineMates(cfg))
 		rec.addFile(member, out.r1, int64(n), 0)
@@ -403,6 +419,16 @@ func (g *ScenarioGenerator) writeReads(cfg types.SequencerConfig, opts genomics.
 		rec.addFile(member, p, split.records[i], split.bases[i])
 	}
 	return split.lines / 4, nil
+}
+
+// truthTablePath returns the truth table written next to the FASTQ file
+// fastq: its name without .gz and .fastq (or .fq), plus .truth.tsv.
+func truthTablePath(fastq string) string {
+	name := strings.TrimSuffix(fastq, ".gz")
+	for _, ext := range []string{".fastq", ".fq"} {
+		name = strings.TrimSuffix(name, ext)
+	}
+	return name + ".truth.tsv"
 }
 
 // engineMates returns the mates of one read unit.

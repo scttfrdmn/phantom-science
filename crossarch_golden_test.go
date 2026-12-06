@@ -51,20 +51,24 @@ import (
 // weights; with illumina.homopolymer none the output is as before. And
 // again when they gained the GC quality effect (#36), which gives reads
 // without a run class weights by their GC; with illumina.gc_quality none
-// the output is as before.
+// the output is as before. And every Illumina case again when read names
+// came to give the run's identity and a well of each read's own (#46):
+// with the names removed, the output is as before (bases and qualities
+// do not draw from the names), but for the scenario's read-origin tables,
+// which are new.
 var goldenWant = map[string]string{
-	"illumina binned paired":               "d3b20d6ab9196db382bd19155637cd1cf6fd098a2af0c76917f180810e332bd8",
-	"illumina binned paired substitutions": "5879c73ff837679ca1478199f7d0d1a5f13d5318435e554c3d24dce92c1ab0c9",
-	"illumina reference single-end":        "18cdcc24ba5a1e17e84d77274069466dae17926babd9094cf30f7184eac94c64",
-	"illumina reference paired":            "7de4dbe9a069f6eec7094fb62da7805703e02d83e6fb51b6e42e2ffc30c3ab5c",
-	"illumina lognormal inserts and reads": "39688758c79e05e1378860a060bce41432db4cb42d4a98b4650c73949a2e41e1",
+	"illumina binned paired":               "7139c456c91b3c8cdef00c7ad09f3dd5836951a326adfe74be2c9a377282eef8",
+	"illumina binned paired substitutions": "ad3f1a44a51401c293b0a666a4ebc2503bee9e2fae678c6d441161007fb59321",
+	"illumina reference single-end":        "dadb3aad9964bb07f4b86c79c40cc9485ef55798ca6ce9ea7d20b844203b2aaf",
+	"illumina reference paired":            "6d10210157537364a95eea258b4afb5e4c74f6b27760bfa6f0805fbb2d3497a5",
+	"illumina lognormal inserts and reads": "bf228577aef9acb257a76d99e419aa1658cfda5a6cd0d11c6558f41f04d64e39",
 	"ont hac lognormal":                    "be4106e6e7c7124f5bf7b9cb241f322e366c2c7b05f9c822828aa9713186e962",
 	"ont fast gamma":                       "d953196a6882cd0a44f4dcf8e6400204d178fe4857a0cedb85b1a228fda3aa31",
 	"signal dna":                           "682455f7f9c12b82beea715ea5c77482d68a82e319985039ba05410d0b7c26c0",
 	"signal rna":                           "975c142bf9974b7d2931885273c1b1e4a9000a3ab6d8521d38ae2826847c7002",
 	"transcriptome":                        "88585ae93756fa5a87a407761187024afc757fff36d0688f010d6e3af6bbe840",
-	"scenario trio":                        "56bd32b1fc3ed566eea3d7e25ddf5eec29d3574b2594ce9df67548642f31c88a",
-	"hmm train and generate":               "ebc22d6a0d6697d478f3401f46b680b0f633baa540af82a8907d1259830d74dc",
+	"scenario trio":                        "4a1a8e42aa871939672d5c262a80ac4d5f7eedfb9902c4c3f86b877ec6bf21f1",
+	"hmm train and generate":               "446f5914b3ef1dc81a60ebe867aa539c1a2fbb0d45c22f937396fdd169bc0e4a",
 }
 
 func goldenBinary(t *testing.T) string {

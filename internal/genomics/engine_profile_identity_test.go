@@ -20,16 +20,17 @@ import (
 // off: they are tested in engine_readthrough_test.go; so are the channel
 // effects (#36, 0.17.0), tested in engine_channels_test.go, and the
 // homopolymer effects (#36), tested in engine_homopolymer_test.go.
+// Re-pinned for the read names of #46, which changed nothing else.
 func TestIllumina_NovaSeqProfileOutputPinned(t *testing.T) {
 	want := map[string][2]string{
-		"novaseq6000-pooled": {"59e95e5b66a4654fb7e5c29123f84e957b1990c49d44c7a6e6f676e0d6891ab5",
-			"1671513bb789575a04f978d4fcd37662d1a270be65bdb4f07c777b81e9d2d519"},
-		"novaseq6000-drr394916": {"8f98f47cb9e419528dde8e6a01ad077b879cda684d9d856e1185a4f722ef6fbd",
-			"dd64c053e3b17a6aa757a4264c893930d2ac88f4ec73fe70af59ac51ac58aa40"},
-		"novaseq6000-drr276626": {"609cb80f4b0299dc11673d2a1154d18e201e1e0c3f46cc087bc52a40ab14538b",
-			"ee26fd4cef5dc34c49f6f518faa4fd0bfced9fd0980dcc3fc38b90d177b71bc8"},
-		"novaseq6000-err15600747": {"8237dd26897c1997bc2547f30b1139bf608fa2c9f9bb7a90803035e6f85a1da7",
-			"f9b36348de3a0dbb8d91d03dfda9324e858144c1fce7cb199370e47428f5af26"},
+		"novaseq6000-pooled": {"597a78b6c45be2c64ed45f1e65dd80fa8cb23830002aede2dc946c48724bc118",
+			"417f1081959c97724a87807dab250f13c3a561fad05672b6d19df7ff82435ec3"},
+		"novaseq6000-drr394916": {"38d4d06f03979262a8676437f5559cb14739e5e45c76d9903e087a0914c2a273",
+			"a59a739c3aef866ed6117b9d09eb4bbfbab6cccc5daa839ae0cd411211805ea1"},
+		"novaseq6000-drr276626": {"00c0dd47ebf4e3342f13b90b6cd674ffa39ebe9e8f935e35db27e37f8ad9968e",
+			"28007f7ca1b54affe467ea56aee70a04045ca0b22038f1616a040e65d997f164"},
+		"novaseq6000-err15600747": {"e9299f2170caadfb3e6cfa999c32e00436eee359f7a4c568f7a2a6411c1ce8bf",
+			"a6db74941bd6bfd8c76dc0e610215adf24abcdcf473c14244b7e14526ac9ab0d"},
 	}
 	for name, w := range want {
 		for i, paired := range []bool{true, false} {

@@ -599,17 +599,3 @@ func TestReference_ConfigErrors(t *testing.T) {
 		t.Error("ReferenceBases without a reference succeeded")
 	}
 }
-
-// Without a reference the pipeline is unchanged: region-mode read names
-// still encode the start (the golden and region tests cover the bytes).
-func TestReference_NoReferenceKeepsRegionNames(t *testing.T) {
-	c := goldenConfig(t.TempDir())
-	c.Seed = 3
-	recs := parseFASTQ(t, string(streamOutput(t, c, GenerateOpts{RefRegion: &GenomicRegion{Chromosome: "chr1", Start: 100000, End: 101000}})))
-	for _, r := range recs {
-		f := strings.Split(readName(r), ":")
-		if f[6] != "1" {
-			t.Fatalf("region read %s: y = %s, want 1 (start/1e5)", readName(r), f[6])
-		}
-	}
-}

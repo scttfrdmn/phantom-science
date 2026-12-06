@@ -12,8 +12,12 @@ fields affect generation.
 | `miseq-v3.json`, `v1.0/miseq-v3.yaml` | 2×300 | 6 × 2,500,000 | `max_output_gb: 15` |
 
 The instrument name changes the output only through these values: all of
-them produce the same Illumina-style FASTQ (headers
-`@<sample>:<lane>:HXXXXXX:...`, files `<sample>_S1_L<lane>_R<mate>_<n>.fastq`).
+them produce the same Illumina-style FASTQ (files
+`<sample>_S1_L<lane>_R<mate>_<n>.fastq`, lane 1 when unset), named as a
+NovaSeq 6000 run names its reads: `@<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>`
+from `instrument_id`, `run_id` and `flowcell_id` (derived from the seed when
+unset), with `flow_cell_type`'s tiles (SP, S1, S2 or S4, the default; other
+types use S4's).
 Base qualities and errors come from the `illumina:` section (binned RTA3
 qualities with quality-matched substitutions by default; `quality_model:
 linear` uses `base_quality` and `quality_decay` instead), and paired reads are

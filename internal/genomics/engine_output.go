@@ -17,11 +17,15 @@ package genomics
 //     then, with the read-ID labels enabled, the tab-separated SAM-style
 //     fields "\tXC:Z:<customer>" and "\tXD:Z:<dataset>" (see
 //     fingerprinting.ReadTags); the read name is never changed. The default
-//     writes Illumina headers "<sample>:<lane>:HXXXXXX:<batch>:1101:<x>:<y>"
-//     "<mate>:N:0:1"; x/y are read*1000/read*2000, or, for reads placed on a
-//     region (GenerateOpts.RefRegion), start%1e5 and (start/1e5)%1e5. Reads
-//     sampled from a reference keep read*1000/read*2000, so names stay
-//     unique.
+//     writes Illumina 1.8+ headers
+//     "<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y> <mate>:N:0:1"
+//     (illumina.Names, #46): instrument_id, run_id and flowcell_id when set
+//     (a run_id that is a run folder name gives the others), else NovaSeq
+//     6000 values derived from the seed; lane (default 1); and, for read
+//     (pair) n of the flow cell in output order, a well of its own on the
+//     tiles of flow_cell_type (default S4), so that names are unique and
+//     the same for both mates. Where a read came from is in the truth
+//     table, not its name.
 //   - maxPhred caps Phred scores when they are encoded as ASCII (Phred+33).
 //   - outputPath returns the file written for one batch and mate (mate is 1,
 //     or 2 for the second file of a paired-end batch).
@@ -72,6 +76,8 @@ package genomics
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -84,6 +90,7 @@ import (
 	"math/rand/v2"
 
 	"github.com/scttfrdmn/phantom-science/internal/fingerprinting"
+	"github.com/scttfrdmn/phantom-science/internal/genomics/illumina"
 	"github.com/scttfrdmn/phantom-science/internal/genomics/nanopore"
 	"github.com/scttfrdmn/phantom-science/internal/genomics/seqread"
 	"github.com/scttfrdmn/phantom-science/internal/security"
@@ -221,19 +228,84 @@ func (e *Engine) headerFormatter() (func(r *rand.Rand, rec *seqread.Record) (nam
 	if e.isONT() {
 		return nanopore.NewHeaderFormatter(e.ontRunInfo(), e.config.ReadsPerBatch, e.slotBases()), nil
 	}
-	sample, lane := e.config.SampleName, e.config.Lane
-	// Reads sampled by a FragmentSampler (a reference genome) keep the
-	// per-index tile coordinates: their starts are not unique, and read names
-	// must be. Their origin is in the truth table.
-	byStart := e.fragments == nil
+	names := e.illuminaNames()
+	per := int64(e.config.ReadsPerBatch)
 	return func(_ *rand.Rand, rec *seqread.Record) (string, string) {
-		x, y := rec.Index*1000, rec.Index*2000
-		if rec.Positioned && byStart {
-			x, y = int(rec.RefStart%100000), int((rec.RefStart/100000)%100000)
-		}
-		return fmt.Sprintf("%s:%d:HXXXXXX:%d:1101:%d:%d", sample, lane, rec.Batch, x, y),
-			fmt.Sprintf("%d:N:0:1", rec.Mate)
+		g := int64(rec.Batch-1)*per + int64(rec.Index-1)
+		return names.Name(g), strconv.Itoa(rec.Mate) + ":N:0:1"
 	}, nil
+}
+
+// lane returns the Illumina lane: the configured one, or 1.
+func (e *Engine) lane() int { return max(e.config.Lane, 1) }
+
+// Seed tags of the Illumina run identity (#46).
+const (
+	instrumentTag = "illumina instrument"
+	runTag        = "illumina run"
+	positionsTag  = "illumina positions"
+)
+
+// nameSeed returns a seed for the run identity derived from seed through
+// SHA-256, so that names, which every file shows, reveal nothing of the
+// run seed (a keyed-seed run's is secret, see recordedSeed).
+func nameSeed(seed uint64, tag string) uint64 {
+	h := sha256.New()
+	h.Write([]byte(tag)) // #nosec G104 -- hash writes do not fail
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], seed)
+	h.Write(b[:]) // #nosec G104
+	return binary.BigEndian.Uint64(h.Sum(nil))
+}
+
+// illuminaRun returns the run's Illumina instrument, run number and
+// flow-cell ID: instrument_id and flowcell_id when set, else those of a
+// run_id that is a run folder name (YYMMDD_<instrument>_<run>_<flow
+// cell>), else NovaSeq 6000 values derived from the seed (the instrument
+// from the run's, the rest from the flow cell's).
+func (e *Engine) illuminaRun() (instrument string, run int, flowCell string) {
+	c := e.config
+	instrument, run, flowCell, _ = illumina.ParseRunFolder(c.RunID)
+	root := e
+	for root.parent != nil {
+		root = root.parent
+	}
+	if c.InstrumentID != "" {
+		instrument = c.InstrumentID
+	} else if instrument == "" {
+		instrument = illumina.DefaultInstrument(nameSeed(root.seed, instrumentTag))
+	}
+	dRun, dFlowCell := illumina.DefaultRun(nameSeed(e.seed, runTag), illumina.FlowCellOf(c.FlowCellType))
+	if run == 0 {
+		run = dRun
+	}
+	if c.FlowCellID != "" {
+		flowCell = c.FlowCellID
+	} else if flowCell == "" {
+		flowCell = dFlowCell
+	}
+	return instrument, run, flowCell
+}
+
+// illuminaNames returns the read names of the flow cell's Illumina reads.
+func (e *Engine) illuminaNames() *illumina.Names {
+	instrument, run, flowCell := e.illuminaRun()
+	return illumina.NewNames(instrument, run, flowCell, e.lane(), illumina.FlowCellOf(e.config.FlowCellType),
+		e.plannedReads(), nameSeed(e.seed, positionsTag))
+}
+
+// plannedReads returns the reads (pairs) the flow cell's plan writes: exact
+// for a number of files or reads, estimated for a bases target.
+func (e *Engine) plannedReads() int64 {
+	p := e.outputPlan()
+	switch {
+	case p.units > 0:
+		return int64(p.units-1)*int64(p.perUnit) + int64(p.reads(p.units))
+	case p.bases > 0:
+		per, _ := e.pairBasesEstimate()
+		return (p.bases + per - 1) / max(per, 1)
+	}
+	return int64(p.perUnit)
 }
 
 // readTags returns the read-ID label fields appended to every header
@@ -296,7 +368,7 @@ func (e *Engine) expandPattern(pattern string, batch, mate int) (string, error) 
 		case "flowcell_id", "flow_cell_id":
 			v = info.FlowCellID
 			if !e.isONT() {
-				v = c.FlowCellID
+				_, _, v = e.illuminaRun()
 			}
 		case "run_id":
 			v = info.ShortRunID()
@@ -308,7 +380,7 @@ func (e *Engine) expandPattern(pattern string, batch, mate int) (string, error) 
 		case "barcode":
 			v = defaultBarcode
 		case "lane":
-			v = strconv.Itoa(c.Lane)
+			v = strconv.Itoa(e.lane())
 		case "mate":
 			v = strconv.Itoa(mate)
 		default:
@@ -364,9 +436,9 @@ func (e *Engine) outputPath(batch, mate int) string {
 	if pattern := e.filePattern(); pattern != "" {
 		name, _ = e.expandPattern(pattern, batch, mate) // validated by checkOutput
 	} else if c.PairedEnd {
-		name = fmt.Sprintf("%s_S1_L%03d_R%d_%03d.fastq", c.SampleName, c.Lane, mate, batch)
+		name = fmt.Sprintf("%s_S1_L%03d_R%d_%03d.fastq", c.SampleName, e.lane(), mate, batch)
 	} else {
-		name = fmt.Sprintf("%s_S1_L%03d_%03d.fastq", c.SampleName, c.Lane, batch)
+		name = fmt.Sprintf("%s_S1_L%03d_%03d.fastq", c.SampleName, e.lane(), batch)
 	}
 	if e.gzipOutput() {
 		name = gzName(name)

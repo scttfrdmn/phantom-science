@@ -196,8 +196,9 @@ type readPipeline struct {
 	// refVars holds the positioned variants of reference mode, by contig
 	// (see engine_reference.go); nil for none.
 	refVars *refVariants
-	// origin is the last sampled fragment's position; truth, when set,
-	// receives one truth-table line per read (pair).
+	// origin is the position of the last read (pair) placed on a reference
+	// or region; truth, when set, receives one truth-table line per such
+	// read (pair).
 	origin origin
 	truth  *bufio.Writer
 	// blind holds position-blind variants; blindSlack is their total
@@ -361,6 +362,13 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 		if err != nil {
 			return false, err
 		}
+		if p.region != nil && p.fragments == nil {
+			n := length
+			if frag != nil {
+				n = len(frag)
+			}
+			p.origin = origin{chrom: p.region.Chromosome, start: readStart, length: n}
+		}
 		draws := [2]illumina.ReadDraw{{Class: -1}, {Class: -1}}
 		if p.inserts != nil && p.pairDraws != nil {
 			draws = p.pairDraws(s.shared, frag, length)
@@ -414,7 +422,7 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 			}
 			*serial++
 		}
-		if p.truth != nil && frag != nil {
+		if p.truth != nil && rec.Positioned {
 			writeTruth(p.truth, &p.pending[0], p.origin)
 		}
 		if p.variants != nil {
@@ -1218,7 +1226,7 @@ func (e *Engine) generateUnit(unit, reads int, abort *atomic.Bool) unitResult {
 			path: e.outputPath(unit, mate), batch: unit, mate: mate, reads: reads,
 			obs: obs, abort: abort, tally: func(n int) { lens = append(lens, int64(n)) },
 		}
-		if i == 0 && e.ref != nil {
+		if i == 0 && (e.ref != nil || e.varRegion != nil) {
 			job.truth = truthPath(job.path)
 		}
 		if i == 0 && e.variantsInput != nil {

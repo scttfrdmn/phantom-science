@@ -20,6 +20,7 @@ is missing.
 | `illumina_homopolymer.sh` | Homopolymer effect: the low calls before, inside and after runs of A or T against reads without one, by run length and distance; each profile's fit (additions, strengths, stickiness, the read classes of reads with and without a run, the mates' joint weights) and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-05: results in `calibrate/illumina/results/homopolymer/` (see below) |
 | `illumina_gcquality.sh` | GC quality: the low calls of reads without a run of A or T by their true GC (aligned with minimap2) against reads generated without the effect; each profile's fit of GC-dependent class weights and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-06: results in `calibrate/illumina/results/gcquality/` (see below) |
 | `illumina_sources.sh` | Where reads come from: satellite (HSat2/HSat3), telomeric and mitochondrial reads, the depth of chrX and chrY and the 4-mers of the other reads in six runs, against reads generated from GRCh38's primary chromosomes and from T2T-CHM13v2.0; and the classifiers from each reference | #36 | Run 2026-12-06: results in `calibrate/illumina/results/sources/` (see below) |
+| `illumina_names.sh` | Read names: the run identity, tiles, reads per tile and well positions in the names of five NovaSeq 6000 runs, and the well lattice `generate` names reads with | #46 | Run 2026-12-06: results in `calibrate/illumina/results/names/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -830,3 +831,35 @@ Every classifier moves by −0.0052 to +0.0054 between the references,
 within its noise: the reference does not separate generated reads from
 real ones, and neither gives a real sample's composition (satellite copy
 number, mitochondria, one X with a Y; see `docs/SCIENTIFIC_VALIDATION.md`).
+
+## illumina_names.sh (#46)
+
+```sh
+scripts/acceptance/illumina_names.sh
+```
+
+Needs curl, gzip and python3; no alignment. The first 200,000 reads of
+read 1 of each of six NovaSeq 6000 runs are streamed from ENA and their
+names measured by `illumina_stats.py names` (per run: `names_summary.tsv`,
+the identity and the shares of reads on the lattice, repeated and in
+order; `names_tiles.tsv`, reads per tile; `names_x.tsv` and `names_y.tsv`,
+the distinct positions). DRR394916's FASTQ has lost its names and is
+listed in `skipped.tsv`. `fit_names.py fit` writes the union of the
+positions as `internal/genomics/illumina/profile_names.go` and the runs'
+table `names_runs.tsv`. `TestCalibration_NamesLattice` checks the lattice
+and the defaults' forms against these tables.
+
+| Run | Identity | Tiles | Reads per tile (tiles before the last) |
+|---|---|---|---|
+| DRR276626 | A00718:197:HGT2NDSXY, lane 1 | 1101–1102 | 152,440 |
+| ERR15600747 | A00949:183:H222YDRX2, lane 2 (SP) | 2101–2106 | 38,596–39,346 |
+| DRR260182 | A00468:28:HCC33DSXX, lane 3 | 1101 | more than 200,000 |
+| SRR30646135 | A00433:815:HM22JDSX7, lane 2 | 1101 | more than 200,000 |
+| ERR12737258 | A00709:92:HGT7YDSXY, lane 1 | 1101 | more than 200,000 |
+
+Every read of every run is on the lattice (3,539 x from 1009 to 32994 in
+steps of 9 or 10, 2,304 y from 1000 to 37059 in steps of 15 or 16), with
+an odd sum of its x and y indices, and no name repeats. The runs together
+cover every lattice position. Within a tile the reads of three runs are
+in (tile, row, x) order throughout, ERR15600747's 85 % and
+ERR12737258's 92 %; generated reads are in that order throughout.

@@ -24,7 +24,9 @@ package clinical
 // record (scheme, customer, dataset, salt) and no seed, the scenario
 // specification without output paths, the input files by name, size and
 // SHA-256 (reference FASTA, HMM model, read-length histogram), and every
-// member FASTQ and the ground truth with size and SHA-256. "phantom-science
+// member FASTQ, its read-origin table (<fastq>.truth.tsv: read name,
+// contig, 0-based start, strand, fragment length) and the ground truth
+// with size and SHA-256. "phantom-science
 // verify --manifest" regenerates the scenario from it (Regenerate).
 
 import (
@@ -57,6 +59,7 @@ type runRecord struct {
 	seed      genomics.RunSeed
 	reference *runmanifest.Input
 	files     []memberFile
+	truths    []memberFile          // the members' read-origin tables
 	m         *runmanifest.Manifest // set by finish
 }
 
@@ -68,6 +71,10 @@ type memberFile struct {
 
 func (r *runRecord) addFile(member, path string, reads, bases int64) {
 	r.files = append(r.files, memberFile{member, path, reads, bases})
+}
+
+func (r *runRecord) addTruth(member, path string) {
+	r.truths = append(r.truths, memberFile{member: member, path: path})
 }
 
 // specRecord is the scenario specification recorded in the run manifest:
@@ -158,6 +165,11 @@ func (g *ScenarioGenerator) WriteRunManifest(path, groundTruth, toolVersion stri
 	}
 	for _, f := range r.files {
 		if err := add(f.path, runmanifest.RoleFASTQ, f.member, f.reads, f.bases); err != nil {
+			return err
+		}
+	}
+	for _, f := range r.truths {
+		if err := add(f.path, runmanifest.RoleTruth, f.member, 0, 0); err != nil {
 			return err
 		}
 	}

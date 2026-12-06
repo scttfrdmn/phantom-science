@@ -350,13 +350,17 @@ func TestVariants_FileOutputRegionMode(t *testing.T) {
 			r1path := e.outputPath(1, 1)
 			r1 := parseFASTQ(t, string(mustRead(t, r1path)))
 			rows := parsePlanted(t, mustRead(t, variantsPath(r1path)))
+			starts := truthStarts(t, mustRead(t, truthPath(r1path)))
+			if len(starts) != len(r1) {
+				t.Fatalf("truth table of %d reads for %d reads", len(starts), len(r1))
+			}
 			byIndex := map[int][]plantedRow{}
 			for _, a := range rows {
 				byIndex[a.index] = append(byIndex[a.index], a)
 			}
 			var altB, nB int
 			for i, r := range r1 {
-				start := headerReadStart(t, r.header)
+				start := readStart(t, starts, r)
 				for _, a := range byIndex[i+1] {
 					if a.name != readName(r) {
 						t.Fatalf("read %d is %s, the variants table names %s", i+1, readName(r), a.name)

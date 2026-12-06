@@ -462,8 +462,18 @@ func TestScenarioFingerprint(t *testing.T) {
 	manA := filepath.Join(a, manifest.FileName)
 	m := checkPrivateManifest(t, manA, "ACME", "trio_1", 7,
 		strconv.FormatUint(derived(t, "ACME", "trio_1", 7), 10), keyFile, filepath.Dir(keyFile), base)
-	if m.Scenario == nil || strings.Join(m.Scenario.Members, ",") != "proband,mother,father" || m.Totals.Files != 3 || len(m.Outputs) != 4 {
+	if m.Scenario == nil || strings.Join(m.Scenario.Members, ",") != "proband,mother,father" || m.Totals.Files != 3 || len(m.Outputs) != 7 {
 		t.Fatalf("manifest %+v", m)
+	}
+	// Each member's read-origin table (#46: names no longer carry starts).
+	truths := map[string]string{}
+	for _, o := range m.Outputs {
+		if o.Role == manifest.RoleTruth && strings.HasSuffix(o.Path, ".truth.tsv") {
+			truths[o.Member] = o.Path
+		}
+	}
+	if len(truths) != 3 || truths["mother"] != "mother.truth.tsv" {
+		t.Errorf("read-origin tables %v, want one per member", truths)
 	}
 	if err := m.VerifyDir(a); err != nil {
 		t.Errorf("outputs: %v", err)

@@ -42,33 +42,32 @@ func newTestEngine(readLength, readsPerBatch int) *genomics.Engine {
 	return genomics.NewEngine(cfg)
 }
 
-// parseReadStart extracts the genomic read start from a FASTQ header line.
-// Header format (when RefRegion is set):
-//
-//	@name:lane:HXXXXXX:batch:1101:X:Y side:N:0:1
-//
-// readStart = Y * 100000 + X
-func parseReadStart(header string) (int64, error) {
-	// Strip leading '@' and everything after the space.
-	if len(header) == 0 {
-		return 0, fmt.Errorf("empty header")
+// readStarts returns the 0-based starts of a truth table's reads by name
+// (#46: read names carry no positions).
+func readStarts(t *testing.T, table []byte) map[string]int64 {
+	t.Helper()
+	starts := map[string]int64{}
+	lines := strings.Split(strings.TrimSuffix(string(table), "\n"), "\n")
+	require.NotEmpty(t, lines)
+	require.True(t, strings.HasPrefix(lines[0], "#read_name\t"), "truth table header %q", lines[0])
+	for _, line := range lines[1:] {
+		f := strings.Split(line, "\t")
+		require.Len(t, f, 5, "truth line %q", line)
+		var s int64
+		_, err := fmt.Sscanf(f[2], "%d", &s)
+		require.NoError(t, err)
+		starts[f[0]] = s
 	}
-	if header[0] == '@' {
-		header = header[1:]
-	}
-	parts := strings.SplitN(header, " ", 2)
-	fields := strings.Split(parts[0], ":")
-	if len(fields) < 7 {
-		return 0, fmt.Errorf("not enough fields in header: %s", parts[0])
-	}
-	var x, y int64
-	if _, err := fmt.Sscanf(fields[5], "%d", &x); err != nil {
-		return 0, fmt.Errorf("parsing X: %w", err)
-	}
-	if _, err := fmt.Sscanf(fields[6], "%d", &y); err != nil {
-		return 0, fmt.Errorf("parsing Y: %w", err)
-	}
-	return y*100000 + x, nil
+	return starts
+}
+
+// startOf returns the start of the read whose FASTQ header is header.
+func startOf(t *testing.T, starts map[string]int64, header string) int64 {
+	t.Helper()
+	name := strings.Fields(strings.TrimPrefix(header, "@"))[0]
+	s, ok := starts[name]
+	require.True(t, ok, "read %s is not in the truth table", name)
+	return s
 }
 
 // parseFASTQ returns [][]byte where each pair is [header, sequence].
@@ -122,20 +121,19 @@ func TestVariantInjection_PositionAccuracy(t *testing.T) {
 		RefRegion: region,
 	}
 
-	var buf bytes.Buffer
+	var buf, truth bytes.Buffer
+	opts.Truth = &truth
 	bw := bufio.NewWriterSize(&buf, 256*1024)
 	require.NoError(t, engine.GenerateToWriter(bw, opts))
 	require.NoError(t, bw.Flush())
 
 	reads := parseFASTQ(buf.Bytes())
+	starts := readStarts(t, truth.Bytes())
 	require.NotEmpty(t, reads)
 
 	var altCount, refCount int
 	for _, rd := range reads {
-		readStart, err := parseReadStart(rd[0])
-		if err != nil {
-			continue
-		}
+		readStart := startOf(t, starts, rd[0])
 		seq := rd[1]
 		off := locus0 - readStart
 		if off < 0 || int(off) >= len(seq) {
@@ -186,19 +184,18 @@ func TestVariantInjection_NoFalsePositives(t *testing.T) {
 		RefRegion: region,
 	}
 
-	var buf bytes.Buffer
+	var buf, truth bytes.Buffer
+	opts.Truth = &truth
 	bw := bufio.NewWriterSize(&buf, 256*1024)
 	require.NoError(t, engine.GenerateToWriter(bw, opts))
 	require.NoError(t, bw.Flush())
 
 	reads := parseFASTQ(buf.Bytes())
+	starts := readStarts(t, truth.Bytes())
 
 	falsePosCount := 0
 	for _, rd := range reads {
-		readStart, err := parseReadStart(rd[0])
-		if err != nil {
-			continue
-		}
+		readStart := startOf(t, starts, rd[0])
 		seq := rd[1]
 		off := locus0 - readStart
 		// For reads where the locus is outside the read, injectAtPosition should not act.
@@ -517,19 +514,18 @@ func TestVAF_BinomialDistribution(t *testing.T) {
 			Variants:  []genomics.VariantRecord{variant},
 			RefRegion: region,
 		}
-		var buf bytes.Buffer
+		var buf, truth bytes.Buffer
+		opts.Truth = &truth
 		bw := bufio.NewWriterSize(&buf, 256*1024)
 		require.NoError(t, engine.GenerateToWriter(bw, opts), "trial %d", trial)
 		require.NoError(t, bw.Flush())
 		engine.Close()
 
 		reads := parseFASTQ(buf.Bytes())
+		starts := readStarts(t, truth.Bytes())
 		var altCount, refCount int
 		for _, rd := range reads {
-			rs, err := parseReadStart(rd[0])
-			if err != nil {
-				continue
-			}
+			rs := startOf(t, starts, rd[0])
 			off := locus0 - rs
 			if off < 0 || int(off) >= len(rd[1]) {
 				continue

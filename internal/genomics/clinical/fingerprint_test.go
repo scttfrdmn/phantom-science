@@ -63,8 +63,10 @@ func TestRegenerate_FromRunManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := fastqSeqs(t, sc.Output.ProbandFASTQ)
-	if m.Seed != 12 || m.Fingerprint != nil || len(m.Outputs) != 2 || m.Outputs[0].Member != "proband" ||
-		m.Outputs[0].Reads != int64(len(written)) || m.Outputs[0].Bases != int64(100*len(written)) {
+	// The proband FASTQ, its read-origin table (#46) and the ground truth.
+	if m.Seed != 12 || m.Fingerprint != nil || len(m.Outputs) != 3 || m.Outputs[0].Member != "proband" ||
+		m.Outputs[0].Reads != int64(len(written)) || m.Outputs[0].Bases != int64(100*len(written)) ||
+		m.Outputs[1].Role != runmanifest.RoleTruth || m.Outputs[1].Member != "proband" || m.Outputs[1].Path != "p.truth.tsv" {
 		t.Fatalf("manifest %+v", m)
 	}
 

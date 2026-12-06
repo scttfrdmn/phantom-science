@@ -72,6 +72,14 @@ and the haplotype. For a diploid genome at depth D, --total-bases is D × the ha
 reference length, as without it.
 --sample-id appends RG:Z:<id> to every read header; bwa mem -C copies this into the SAM RG tag.
 
+Read names are Illumina 1.8+ (<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>):
+instrument_id, run_id and flowcell_id from the config when set (a run_id that is a run
+folder name, YYMMDD_<instrument>_<run>_<flow cell>, gives the others), else NovaSeq 6000
+values derived from the seed; the lane (default 1); and a well of its own for every read
+(pair) on the tiles of flow_cell_type (SP, S1, S2 or S4; default S4), in the measured
+NovaSeq 6000 well positions. Names carry no read positions: reads placed on a --reference
+or --region have them in the truth table (with --stdout: --truth FILE).
+
 --seed makes a run reproducible: the same seed and config give byte-identical output.
 Without --seed a random seed is drawn and logged to stderr. Diagnostics always go to
 stderr, so --stdout output is clean FASTQ.
@@ -100,6 +108,7 @@ func init() {
 	generateCmd.SilenceUsage = true
 	f := generateCmd.Flags()
 	f.Bool("stdout", false, "Stream FASTQ reads to stdout instead of writing files")
+	f.String("truth", "", "With --stdout: write the truth table of reads placed on a --reference or --region to this file (file output writes one per batch)")
 	f.String("variants", "", "VCF file of variants to plant at their AF (plain or .gz; variants_path)")
 	f.String("sample-id", "", "Sample ID; appends RG:Z:<id> to each read header (use with BWA -C)")
 	f.String("region", "", "With --reference: sample reads only from chr:start-end (1-based, inclusive) or a whole contig. Without: place reads in chr:start-end for positioned variants (variants_region)")
@@ -151,6 +160,10 @@ func runGenerate(cmd *cobra.Command, out io.Writer) error {
 		return fmt.Errorf("--config is required")
 	}
 	stdoutMode, _ := flags.GetBool("stdout")
+	truthPath, _ := flags.GetString("truth")
+	if truthPath != "" && !stdoutMode {
+		return fmt.Errorf("--truth is for --stdout output: file output writes a <name>.truth.tsv per batch")
+	}
 	variantsFile, _ := flags.GetString("variants")
 	sampleID, _ := flags.GetString("sample-id")
 	regionFlag, _ := flags.GetString("region")
@@ -235,11 +248,25 @@ func runGenerate(cmd *cobra.Command, out io.Writer) error {
 	}
 
 	opts := genomics.GenerateOpts{SampleID: sampleID}
+	if truthPath != "" {
+		tf, err := os.Create(truthPath) // #nosec G304 -- the user's --truth path
+		if err != nil {
+			return fmt.Errorf("--truth: %w", err)
+		}
+		defer tf.Close() // #nosec G307 -- closed explicitly on success
+		opts.Truth = tf
+	}
 	w := bufio.NewWriterSize(out, 1<<20) // 1 MB output buffer
 	if err := engine.GenerateToWriter(w, opts); err != nil {
 		return err
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if tf, ok := opts.Truth.(*os.File); ok {
+		return tf.Close()
+	}
+	return nil
 }
 
 // applyGenerateFlags copies explicitly set generation flags into config.

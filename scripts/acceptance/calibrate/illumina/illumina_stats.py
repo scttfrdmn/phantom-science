@@ -179,6 +179,19 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       or more per contig; sources_kmers.tsv: per mate, each 4-mer's count
       over the reads that are not satellite.
 
+  names OUTDIR R1.fastq
+      Illumina read names (#46): the fields of each read's name
+      (<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>, or ENA's
+      "<accession>.<n> <name>/<mate>"). names_summary.tsv: the reads, the
+      run identity (one value each, or "mixed"), the tiles, the x and y
+      ranges and distinct values, the share of reads whose name repeats
+      an earlier one, the share in (tile, y, x) order after the read
+      before, and the hexagonal-lattice check (the x and y lattice indices
+      under NAMES_X0/DX and NAMES_Y0/DY, the share of reads with an odd
+      index sum and the share within one of the lattice); names_tiles.tsv:
+      per tile, its reads and rows (distinct y); names_x.tsv and
+      names_y.tsv: each distinct x and y with its reads.
+
 All output is tab-separated with a header line.
 """
 
@@ -2518,6 +2531,61 @@ def sources_stats(outdir, chrm_path, stream):
               [[m, km, kmers[m][km]] for m in (1, 2) for km in SRC_KMERS])
 
 
+# The NovaSeq 6000 well lattice of illumina.Well (readnames.go).
+NAMES_X0, NAMES_DX, NAMES_Y0, NAMES_DY = 1009.035, 9.040525, 1000.0, 15.65743
+
+
+def read_name_fields(header):
+    """The seven fields of an Illumina 1.8+ read name in a FASTQ header."""
+    for tok in header[1:].split():
+        f = tok.split("/")[0].split(":")
+        if len(f) == 7:
+            return f
+    return None
+
+
+def names_stats(outdir, path):
+    reads = repeats = ordered = odd = near = 0
+    ident = [None, None, None, None]
+    tiles = collections.defaultdict(lambda: [0, set()])
+    xs, ys = collections.Counter(), collections.Counter()
+    seen, prev = set(), None
+    with open(path, encoding="ascii") as f:
+        for i, line in enumerate(f):
+            if i % 4:
+                continue
+            fld = read_name_fields(line.rstrip("\n"))
+            if fld is None:
+                raise SystemExit(f"{path}: read {i // 4 + 1} has no Illumina name: {line.strip()}")
+            for k in range(4):
+                ident[k] = fld[k] if ident[k] in (None, fld[k]) else "mixed"
+            tile, x, y = int(fld[4]), int(fld[5]), int(fld[6])
+            reads += 1
+            key = (fld[3], tile, x, y)
+            repeats += key in seen
+            seen.add(key)
+            ordered += prev is not None and (int(fld[3]), tile, y, x) > prev
+            prev = (int(fld[3]), tile, y, x)
+            tiles[tile][0] += 1
+            tiles[tile][1].add(y)
+            xs[x] += 1
+            ys[y] += 1
+            xi, yj = round((x - NAMES_X0) / NAMES_DX), round((y - NAMES_Y0) / NAMES_DY)
+            odd += (xi + yj) % 2 == 1
+            near += abs(x - round(NAMES_X0 + xi * NAMES_DX)) <= 1 and abs(y - round(NAMES_Y0 + yj * NAMES_DY)) <= 1
+    rows = [["reads", reads], ["instrument", ident[0]], ["run", ident[1]], ["flowcell", ident[2]],
+            ["lane", ident[3]], ["tiles", len(tiles)], ["first_tile", min(tiles)], ["last_tile", max(tiles)],
+            ["x_min", min(xs)], ["x_max", max(xs)], ["x_distinct", len(xs)],
+            ["y_min", min(ys)], ["y_max", max(ys)], ["y_distinct", len(ys)],
+            ["repeated_share", fmt(repeats / reads)], ["ordered_share", fmt(ordered / max(reads - 1, 1))],
+            ["odd_lattice_share", fmt(odd / reads)], ["near_lattice_share", fmt(near / reads)]]
+    write_tsv(os.path.join(outdir, "names_summary.tsv"), ["statistic", "value"], rows)
+    write_tsv(os.path.join(outdir, "names_tiles.tsv"), ["tile", "reads", "rows"],
+              [[t, v[0], len(v[1])] for t, v in sorted(tiles.items())])
+    write_tsv(os.path.join(outdir, "names_x.tsv"), ["x", "reads"], sorted(xs.items()))
+    write_tsv(os.path.join(outdir, "names_y.tsv"), ["y", "reads"], sorted(ys.items()))
+
+
 def main(argv):
     if len(argv) < 3:
         raise SystemExit(__doc__)
@@ -2543,6 +2611,8 @@ def main(argv):
         homopolymer_stats(outdir, argv[3:5], argv[5], len(argv) == 7)
     elif cmd == "gcquality" and len(argv) == 5:
         gcquality_stats(outdir, argv[3], argv[4], sys.stdin)
+    elif cmd == "names" and len(argv) == 4:
+        names_stats(outdir, argv[3])
     elif cmd == "sources" and len(argv) == 4:
         sources_stats(outdir, argv[3], sys.stdin)
     elif cmd == "structure" and len(argv) in (5, 6):

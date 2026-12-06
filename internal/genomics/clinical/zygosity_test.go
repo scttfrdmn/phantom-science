@@ -25,7 +25,7 @@ import (
 
 // runScenario runs a simple (non-trio) scenario planting one variant and
 // returns the proband reads.
-func runScenario(t *testing.T, zygosity string, seed uint64) ([]byte, [][2]string) {
+func runScenario(t *testing.T, zygosity string, seed uint64) ([]byte, [][2]string, map[string]int64) {
 	t.Helper()
 	dir := t.TempDir()
 	sc := &clinical.ClinicalScenario{
@@ -47,16 +47,17 @@ func runScenario(t *testing.T, zygosity string, seed uint64) ([]byte, [][2]strin
 	require.Len(t, m.PlantedVariants, 1)
 	data, err := os.ReadFile(sc.Output.ProbandFASTQ)
 	require.NoError(t, err)
-	return data, parseFASTQ(data)
+	truth, err := os.ReadFile(filepath.Join(dir, "proband.truth.tsv"))
+	require.NoError(t, err)
+	return data, parseFASTQ(data), readStarts(t, truth)
 }
 
 // locusAlleles counts ALT and REF bases at the planted locus.
-func locusAlleles(t *testing.T, reads [][2]string) (alt, ref int) {
+func locusAlleles(t *testing.T, reads [][2]string, starts map[string]int64) (alt, ref int) {
 	t.Helper()
 	locus0 := testLocus1Based - 1
 	for _, rd := range reads {
-		rs, err := parseReadStart(rd[0])
-		require.NoError(t, err)
+		rs := startOf(t, starts, rd[0])
 		off := locus0 - rs
 		if off < 0 || int(off) >= len(rd[1]) {
 			continue
@@ -72,16 +73,16 @@ func locusAlleles(t *testing.T, reads [][2]string) (alt, ref int) {
 }
 
 func TestScenario_HomozygousVAFExactlyOne(t *testing.T) {
-	_, reads := runScenario(t, "homozygous", 0)
-	alt, ref := locusAlleles(t, reads)
+	_, reads, starts := runScenario(t, "homozygous", 0)
+	alt, ref := locusAlleles(t, reads, starts)
 	require.Greater(t, alt, 50, "need locus coverage")
 	assert.Zero(t, ref, "homozygous scenario: %d REF reads at the locus, want 0 (VAF exactly 1.0)", ref)
 }
 
 func TestScenario_SeedReproducible(t *testing.T) {
-	a, _ := runScenario(t, "heterozygous", 1234)
-	b, _ := runScenario(t, "heterozygous", 1234)
-	c, _ := runScenario(t, "heterozygous", 1235)
+	a, _, _ := runScenario(t, "heterozygous", 1234)
+	b, _, _ := runScenario(t, "heterozygous", 1234)
+	c, _, _ := runScenario(t, "heterozygous", 1235)
 	assert.True(t, bytes.Equal(a, b), "same seed must give byte-identical FASTQ")
 	assert.False(t, bytes.Equal(a, c), "different seeds should give different FASTQ")
 }

@@ -283,6 +283,20 @@ works; prefer the subcommands.
   `.fastq.gz`. `--output s3://bucket/prefix/` uploads each finished file to S3
   using the default AWS credential chain. The S3 path is tested only against a
   fake uploader, not against real AWS.
+- **Read names (since 0.18.0):** reads are named as a NovaSeq 6000 names
+  them, `@<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y> <mate>:N:0:1`,
+  so read groups and optical-duplicate marking see a run. `instrument_id`,
+  `flowcell_id` and `run_id` are used as given; a `run_id` that is a run
+  folder name (`240101_A00123_0042_BH5TNVDRXY`) gives the run number and,
+  when they are unset, the instrument and flow cell. Otherwise they are
+  derived from the seed (instrument `A0nnnn`, run 1–999, flow cell
+  `H????D?X?`). `lane` defaults to 1 (files `..._L001_...`).
+  `flow_cell_type` (SP, S1, S2 or S4, the default) sets the tiles. Every
+  read (pair) has a well of its own on the measured NovaSeq 6000 well
+  lattice, in tile, row and x order, tiles filled at a density set by the
+  run's size (39,000 reads a tile or more; a 30× genome spreads over an S4
+  lane). Names are the same in streamed, file and regenerated output, and
+  carry no read positions (see Reference genome).
 - **Manifest:** every run writes `phantom-manifest.json` with the seed, the
   sanitized config, and the size and sha256 of every output. It never contains
   key material or local paths: the files a run reads (reference FASTA, VCF,
@@ -295,7 +309,8 @@ works; prefer the subcommands.
   primary assembly takes about 6.3 GB of resident memory (4.2 GB with
   `GOMEMLIMIT=4GiB`), so use `--region` for small runs. File output writes a
   `<name>.truth.tsv` per batch (read name, contig, 0-based start, strand,
-  fragment length), listed in the manifest. Positioned `--variants` are
+  fragment length), listed in the manifest; with `--stdout`, `--truth FILE`
+  writes it. Positioned `--variants` are
   applied in reference coordinates; a REF that does not match the reference is
   skipped with a warning, or is an error with `--strict-ref`. A reference
   cannot be combined with an HMM model. Measured on hg38
@@ -329,6 +344,8 @@ works; prefer the subcommands.
   `--strict-ref`, before anything is written). Without a reference,
   `--region chr:start-end` (or `variants_region`) places reads around the
   variants; for paired-end output the region must be wider than a fragment.
+  Such reads have a truth table too (`--truth FILE` with `--stdout`); before
+  0.18.0 their names encoded the start.
   File output writes `<name>.variants.tsv` per batch with one line per allele
   drawn per read or pair (read name, read number, CHROM, POS, ID, REF, ALT,
   the allele drawn, and its forward-strand offset in the read or fragment),
@@ -707,6 +724,8 @@ Reads cover a 50 kb window around the variant at the given coverage, and the
 manifest records the variant, expected VAF, region and read count. With
 `--reference`, reads are sampled from the reference over the window and the
 variant is planted at its coordinate; without it, bases are synthetic.
+Each member's FASTQ has a read-origin table beside it
+(`<fastq>.truth.tsv`, as `generate`'s), listed in the manifest.
 Scenario reads use the `generate` read model: binned Illumina qualities,
 quality-matched errors (`illumina.errors: none` turns them off), and with
 `sequencer.paired_end: true` read pairs written to `*_fastq` and

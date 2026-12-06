@@ -111,6 +111,9 @@ func (e *Engine) checkIllumina() error {
 	if err := e.config.Illumina.Validate(); err != nil {
 		return err
 	}
+	if e.config.Lane < 0 {
+		return fmt.Errorf("invalid lane %d: lanes are numbered from 1 (0 or unset: 1)", e.config.Lane)
+	}
 	if e.config.Illumina.Profile != "" && e.illuminaSpec().QualityModel != types.IlluminaQualityBinned {
 		return fmt.Errorf("illumina profile %q needs quality_model binned, not %s", e.config.Illumina.Profile, e.illuminaSpec().QualityModel)
 	}

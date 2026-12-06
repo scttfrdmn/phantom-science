@@ -348,6 +348,7 @@ func TestIndels_SingleEndVariantOffsets(t *testing.T) {
 	r1path := e.outputPath(1, 1)
 	reads := parseFASTQ(t, string(mustRead(t, r1path)))
 	rows := parsePlanted(t, mustRead(t, variantsPath(r1path)))
+	starts := truthStarts(t, mustRead(t, truthPath(r1path)))
 	var bad, moved, n int
 	for _, a := range rows {
 		r := reads[a.index-1]
@@ -361,7 +362,7 @@ func TestIndels_SingleEndVariantOffsets(t *testing.T) {
 		if r.seq[a.off] != 'G' {
 			bad++
 		}
-		if int64(a.off) != a.pos-1-headerReadStart(t, r.header) {
+		if int64(a.off) != a.pos-1-readStart(t, starts, r) {
 			moved++
 		}
 	}

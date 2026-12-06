@@ -154,14 +154,15 @@ func TestReadLen_FixedModeUnchanged(t *testing.T) {
 		paired                        bool
 		wantStream, wantRegion, files string
 	}{
+		// Re-pinned for the read names of #46, which changed nothing else.
 		{"single-end linear (pre-#27)", false,
-			"80f61e1c8210aad398d38c1298467776d4c293aabd6ab3acbcf51a1652c2622b",
-			"219f343a7cd54353cff58649b79e3f6768d6d1d0d3b87cadc811ae780cbe0881",
-			"214c36b82f0b8a0a5238ba06373b6f1b8d36a79608e1978e0d23b4961c429096"},
+			"3dbc66fcc361d19f497a68d620bdae40b49d5cfcbc013b4d777833e1ac5533a0",
+			"04335c7d8f8eb2d6d16dde830b1c0532e5b70731138f1bfec2c9b38e1cb7b2e2",
+			"e165f694fef14d8ba90dbe835dcc61c7b51e213edb7316a7616f41d6ffab18be"},
 		{"paired linear (re-pinned in #27: fragment model)", true,
-			"7846ad0f69f85a4bd223ba04efdaa416864e522bb3eae67194833476d5589f3d",
-			"49eca4018346fbd5de77f7f880f4a4e67f4a64a4f3ddb7f5cd92d997acfadc6a",
-			"a29ed34b62fc0d77a2aa9bee27aac59910cd3862a523f2bfdd52e19e709c9631"},
+			"c2085e968589834fa1f63df2fc4af2ba9c9920f06ee8756a5d12362c0bdb98de",
+			"443c26d93074096f674754a312f477f2697997d89c74a75a945531af67c0626a",
+			"f52ef77f3f184f6e0dc24b535b03fcfc867e4510df1ca41f78a264fab2797ebc"},
 	} {
 		c := goldenConfig(t.TempDir())
 		c.Seed = 3
@@ -225,7 +226,16 @@ func TestReadLen_IndelChangesLengthExactly(t *testing.T) {
 			v := tc.variants[0]
 			delta := len(v.Alt) - len(v.Ref)
 			base := parseFASTQ(t, string(streamOutput(t, c, GenerateOpts{Variants: identity(tc.variants), RefRegion: tc.region})))
-			got := parseFASTQ(t, string(streamOutput(t, c, GenerateOpts{Variants: tc.variants, RefRegion: tc.region})))
+			var truth bytes.Buffer
+			opts := GenerateOpts{Variants: tc.variants, RefRegion: tc.region}
+			if tc.region != nil {
+				opts.Truth = &truth
+			}
+			got := parseFASTQ(t, string(streamOutput(t, c, opts)))
+			var starts map[string]int64
+			if tc.region != nil {
+				starts = truthStarts(t, truth.Bytes())
+			}
 			if len(base) != len(got) {
 				t.Fatalf("%d reads vs %d baseline reads", len(got), len(base))
 			}
@@ -239,7 +249,7 @@ func TestReadLen_IndelChangesLengthExactly(t *testing.T) {
 				if tc.region == nil {
 					off = strings.Index(b.seq, v.Ref)
 				} else {
-					start := headerReadStart(t, g.header)
+					start := readStart(t, starts, g)
 					off = int(v.Position - 1 - start)
 					if off < 0 || off+len(v.Ref) > len(b.seq) {
 						off = -1

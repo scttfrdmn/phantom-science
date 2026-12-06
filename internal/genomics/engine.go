@@ -540,6 +540,11 @@ type GenerateOpts struct {
 	// Chromosome+Position set (on the region's chromosome) are injected at
 	// their exact genomic offsets; position-blind variants are ignored.
 	RefRegion *GenomicRegion // nil → legacy position-blind injection
+	// Truth, when non-nil, receives the truth table of the reads placed on
+	// a reference or a region (as file output writes it: a header line,
+	// then one line per read or pair with its name, contig, 0-based start,
+	// strand and fragment length). Read names do not carry positions.
+	Truth io.Writer
 }
 
 // GenerateToWriter streams all synthetic FASTQ reads to w without writing local
@@ -612,13 +617,18 @@ func (e *Engine) writeStreams(w io.Writer, opts GenerateOpts, obs ReadObserver, 
 	mates := e.mates()
 	plan := e.outputPlan()
 	b := &budget{p: plan}
+	var truth *bufio.Writer
+	if opts.Truth != nil {
+		truth = bufio.NewWriterSize(opts.Truth, 64*1024)
+		truth.WriteString(truthHeader) // #nosec G104 -- bufio errors are sticky and surface at Flush
+	}
 	var serial int64
 	for batch := 1; plan.has(batch); batch++ {
 		p, err := e.newPipeline(opts, obs)
 		if err != nil {
 			return err
 		}
-		p.model, p.admit = e.hmmModel, b.admit
+		p.model, p.admit, p.truth = e.hmmModel, b.admit, truth
 		if e.ref != nil {
 			p.refVars = refVars
 		}
@@ -639,6 +649,11 @@ func (e *Engine) writeStreams(w io.Writer, opts GenerateOpts, obs ReadObserver, 
 	}
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("writing FASTQ record: %w", err)
+	}
+	if truth != nil {
+		if err := truth.Flush(); err != nil {
+			return fmt.Errorf("writing truth table: %w", err)
+		}
 	}
 	return ww.Close()
 }

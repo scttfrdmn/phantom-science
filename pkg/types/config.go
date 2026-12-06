@@ -16,9 +16,13 @@ import (
 // SequencerConfig describes one sequencing run to generate: instrument and
 // run identity, read structure, quality model and output settings.
 type SequencerConfig struct {
-	// Sequencer Identity. SequencerModel and FlowCellType are shown in the
-	// TUI and used by its timing simulator; ChemistryVersion and
-	// InstrumentID are parsed but not used by generation.
+	// Sequencer Identity. SequencerModel is shown in the TUI and used by its
+	// timing simulator; ChemistryVersion is parsed but not used by
+	// generation. Illumina read names (#46) take InstrumentID, FlowCellID
+	// and the run number from RunID (a run folder name,
+	// YYMMDD_<instrument>_<run>_<flow cell>, gives all three), each derived
+	// from the seed when unset, and their tiles from FlowCellType (a
+	// NovaSeq 6000 type: SP, S1, S2 or S4, the default).
 	SequencerModel   string `json:"sequencer_model"`
 	FlowCellType     string `json:"flow_cell_type"`
 	ChemistryVersion string `json:"chemistry_version,omitempty"`
@@ -32,7 +36,7 @@ type SequencerConfig struct {
 	// illumina.quality_model "linear", and ONT reads without a basecaller
 	// tier. The default Illumina model (binned) does not use them.
 	SampleName    string  `json:"sample_name"`
-	Lane          int     `json:"lane"`
+	Lane          int     `json:"lane"` // 0 or unset: 1
 	OutputDir     string  `json:"output_dir"`
 	ReadLength    int     `json:"read_length"`
 	ReadsPerBatch int     `json:"reads_per_batch"`

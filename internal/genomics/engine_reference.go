@@ -30,7 +30,10 @@ package genomics
 //
 // File output also writes a truth table per output unit, next to the R1
 // (or single-end) file: one line per read (pair) with the read name and the
-// fragment's origin, recorded in the manifest with role "truth".
+// fragment's origin, recorded in the manifest with role "truth". Reads
+// placed on a region without a reference (variants_region) get one too,
+// on the forward strand; GenerateOpts.Truth takes the table of streamed
+// output.
 
 import (
 	"bufio"

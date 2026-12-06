@@ -8,7 +8,6 @@ package genomics
 import (
 	"bytes"
 	"math"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,11 +23,12 @@ func fixedStartRun(t *testing.T, n, readLen int, regionStart int64, variants []V
 	e := NewEngine(c)
 	defer e.Close()
 	region := &GenomicRegion{Chromosome: "chr1", Start: regionStart, End: regionStart + int64(readLen) + 1}
-	var buf bytes.Buffer
-	if err := e.GenerateToWriter(&buf, GenerateOpts{Variants: variants, RefRegion: region}); err != nil {
+	var buf, truth bytes.Buffer
+	if err := e.GenerateToWriter(&buf, GenerateOpts{Variants: variants, RefRegion: region, Truth: &truth}); err != nil {
 		t.Fatal(err)
 	}
 	recs := parseFASTQ(t, buf.String())
+	starts := truthStarts(t, truth.Bytes())
 	if len(recs) != n {
 		t.Fatalf("%d records, want %d", len(recs), n)
 	}
@@ -39,24 +39,35 @@ func fixedStartRun(t *testing.T, n, readLen int, regionStart int64, variants []V
 		if len(r.seq) != readLen || len(r.qual) != readLen {
 			t.Fatalf("read/quality length %d/%d, want %d", len(r.seq), len(r.qual), readLen)
 		}
-		if got := headerReadStart(t, r.header); got != regionStart {
+		if got := readStart(t, starts, r); got != regionStart {
 			t.Fatalf("read start %d, want %d", got, regionStart)
 		}
 	}
 	return recs
 }
 
-// headerReadStart decodes the read start encoded in a region-mode header
-// (x = start % 1e5, y = (start / 1e5) % 1e5); valid for starts below 1e10.
-func headerReadStart(t *testing.T, header string) int64 {
+// truthStarts returns the 0-based starts of a truth table's reads by name;
+// a name may appear once.
+func truthStarts(t *testing.T, table []byte) map[string]int64 {
 	t.Helper()
-	m := illuminaHeader.FindStringSubmatch(header)
-	if m == nil {
-		t.Fatalf("bad header %q", header)
+	starts := map[string]int64{}
+	for _, row := range parseTruth(t, table) {
+		if _, dup := starts[row.name]; dup {
+			t.Fatalf("read %s twice in the truth table", row.name)
+		}
+		starts[row.name] = row.start
 	}
-	x, _ := strconv.ParseInt(m[4], 10, 64)
-	y, _ := strconv.ParseInt(m[5], 10, 64)
-	return y*100000 + x
+	return starts
+}
+
+// readStart returns the start of read r in starts (truthStarts).
+func readStart(t *testing.T, starts map[string]int64, r fastqRec) int64 {
+	t.Helper()
+	s, ok := starts[readName(r)]
+	if !ok {
+		t.Fatalf("read %s is not in the truth table", readName(r))
+	}
+	return s
 }
 
 // altCount counts reads carrying alt at the given read offset.

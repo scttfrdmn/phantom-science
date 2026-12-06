@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,9 +123,11 @@ func TestGenerateStdout_PositionedVCF(t *testing.T) {
 	if err := os.WriteFile(vcf, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	truth := filepath.Join(t.TempDir(), "reads.truth.tsv")
 	setGenerateFlags(t, map[string]string{
 		"config": writeGenerateConfig(t, readLength, 400), "stdout": "true", "variants": vcf, "seed": "11",
 		"illumina-errors": "none", // exact alleles: no sequencing errors
+		"truth":           truth,
 	})
 	var out bytes.Buffer
 	if err := runGenerate(generateCmd, &out); err != nil {
@@ -134,16 +137,21 @@ func TestGenerateStdout_PositionedVCF(t *testing.T) {
 	if len(lines) != 400*4 {
 		t.Fatalf("%d lines, want %d: stdout must hold only FASTQ", len(lines), 400*4)
 	}
+	starts := truthStartsOf(t, truth)
+	if len(starts) != 400 {
+		t.Fatalf("--truth: %d reads, want 400", len(starts))
+	}
+	header := regexp.MustCompile(`^@A0\d{4}:\d+:H[A-Z0-9]{4}DSX[XY2357]:1:1[1-6]\d\d:\d+:\d+ 1:N:0:1$`)
 	covered := 0
 	for i := 0; i < len(lines); i += 4 {
-		header, seq := lines[i], lines[i+1]
-		if !strings.HasPrefix(header, "@CLI:1:HXXXXXX:1:1101:") || len(seq) != readLength || strings.Contains(seq, "N") {
-			t.Fatalf("bad record %q / %q", header, seq)
+		h, seq := lines[i], lines[i+1]
+		if !header.MatchString(h) || len(seq) != readLength || strings.Contains(seq, "N") {
+			t.Fatalf("bad record %q / %q", h, seq)
 		}
-		f := strings.Split(strings.Fields(header)[0], ":")
-		x, _ := strconv.ParseInt(f[5], 10, 64)
-		y, _ := strconv.ParseInt(f[6], 10, 64)
-		start := y*100000 + x
+		start, ok := starts[strings.Fields(h)[0][1:]]
+		if !ok {
+			t.Fatalf("read %s is not in the --truth table", h)
+		}
 		if start < 999-readLength || start >= 1030+readLength {
 			t.Fatalf("read start %d outside the variant span", start)
 		}
@@ -166,6 +174,40 @@ func TestGenerateStdout_PositionedVCF(t *testing.T) {
 	}
 	if covered < 50 {
 		t.Errorf("only %d reads cover the insertion", covered)
+	}
+}
+
+// truthStartsOf reads a truth table's fragment start of each read.
+func truthStartsOf(t *testing.T, path string) map[string]int64 {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if rows[0] != "#read_name\tchrom\tstart\tstrand\tfragment_length" {
+		t.Fatalf("truth table header %q", rows[0])
+	}
+	starts := map[string]int64{}
+	for _, row := range rows[1:] {
+		f := strings.Split(row, "\t")
+		s, err := strconv.ParseInt(f[2], 10, 64)
+		if len(f) != 5 || f[1] != "chr3" || err != nil {
+			t.Fatalf("bad truth line %q", row)
+		}
+		if _, dup := starts[f[0]]; dup {
+			t.Fatalf("read %s twice in the truth table", f[0])
+		}
+		starts[f[0]] = s
+	}
+	return starts
+}
+
+// --truth is for streamed output; file output writes its own tables.
+func TestGenerate_TruthNeedsStdout(t *testing.T) {
+	setGenerateFlags(t, map[string]string{"config": writeGenerateConfig(t, 50, 5), "truth": filepath.Join(t.TempDir(), "t.tsv")})
+	if err := runGenerate(generateCmd, io.Discard); err == nil || !strings.Contains(err.Error(), "--stdout") {
+		t.Errorf("--truth without --stdout: err = %v, want a --stdout error", err)
 	}
 }
 

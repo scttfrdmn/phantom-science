@@ -21,8 +21,49 @@ import (
 	"github.com/scttfrdmn/phantom-science/pkg/types"
 )
 
-// illuminaHeader matches @<sample>:<lane>:HXXXXXX:<batch>:1101:<x>:<y> <mate>:N:0:1[\tRG:Z:<id>]
-var illuminaHeader = regexp.MustCompile(`^@([^:]+):(\d+):HXXXXXX:(\d+):1101:(\d+):(\d+) ([12]):N:0:1(\tRG:Z:(\S+))?$`)
+// illuminaHeader matches
+// @<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y> <mate>:N:0:1[\tRG:Z:<id>]
+var illuminaHeader = regexp.MustCompile(`^@([A-Za-z0-9]+):(\d+):([A-Za-z0-9-]+):(\d+):([12][1-6]\d\d):(\d+):(\d+) ([12]):N:0:1(\tRG:Z:(\S+))?$`)
+
+// wellKey is a read name's position: lane, tile, y, x.
+type wellKey [4]int
+
+// headerWell returns the position in header's read name.
+func headerWell(t *testing.T, header string) wellKey {
+	t.Helper()
+	m := illuminaHeader.FindStringSubmatch(header)
+	if m == nil {
+		t.Fatalf("header %q does not match the Illumina format", header)
+	}
+	var k wellKey
+	for i, g := range []int{4, 5, 7, 6} {
+		k[i], _ = strconv.Atoi(m[g])
+	}
+	return k
+}
+
+// checkNames checks that the reads of one mate, in output order, have
+// unique names in lane, tile, row (y) and x order, as a real run's.
+func checkNames(t *testing.T, recs []fastqRec) {
+	t.Helper()
+	var prev wellKey
+	for i, r := range recs {
+		k := headerWell(t, r.header)
+		if i > 0 && !lessWell(prev, k) {
+			t.Fatalf("read %d %q is not after the read before (%v)", i+1, r.header, prev)
+		}
+		prev = k
+	}
+}
+
+func lessWell(a, b wellKey) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
 
 var acgt = regexp.MustCompile(`^[ACGT]+$`)
 
@@ -76,20 +117,17 @@ func parseFASTQ(t *testing.T, data string) []fastqRec {
 	return recs
 }
 
-func checkRecord(t *testing.T, c types.SequencerConfig, r fastqRec, batch, mate int, x, y int, rg string) {
+func checkRecord(t *testing.T, c types.SequencerConfig, r fastqRec, mate int, rg string) {
 	t.Helper()
 	m := illuminaHeader.FindStringSubmatch(r.header)
 	if m == nil {
 		t.Fatalf("header %q does not match the Illumina format", r.header)
 	}
-	if m[1] != c.SampleName || m[2] != strconv.Itoa(c.Lane) || m[3] != strconv.Itoa(batch) || m[6] != strconv.Itoa(mate) {
-		t.Errorf("header %q: want sample %s lane %d batch %d mate %d", r.header, c.SampleName, c.Lane, batch, mate)
+	if m[4] != strconv.Itoa(max(c.Lane, 1)) || m[8] != strconv.Itoa(mate) {
+		t.Errorf("header %q: want lane %d mate %d", r.header, max(c.Lane, 1), mate)
 	}
-	if x >= 0 && (m[4] != strconv.Itoa(x) || m[5] != strconv.Itoa(y)) {
-		t.Errorf("header %q: want x=%d y=%d", r.header, x, y)
-	}
-	if m[8] != rg {
-		t.Errorf("header %q: RG = %q, want %q", r.header, m[8], rg)
+	if m[10] != rg {
+		t.Errorf("header %q: RG = %q, want %q", r.header, m[10], rg)
 	}
 	if len(r.seq) != c.ReadLength || !acgt.MatchString(r.seq) {
 		t.Errorf("sequence %q: want %d ACGT bases", r.seq, c.ReadLength)
@@ -122,7 +160,8 @@ func TestGolden_FileOutputSingleEnd(t *testing.T) {
 	if got := e.GeneratedFiles(); len(got) != 2 || filepath.Base(got[0]) != want[0] || filepath.Base(got[1]) != want[1] {
 		t.Errorf("GeneratedFiles = %v", got)
 	}
-	for bi, name := range want {
+	var all []fastqRec
+	for _, name := range want {
 		data, err := os.ReadFile(filepath.Join(c.OutputDir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -131,11 +170,12 @@ func TestGolden_FileOutputSingleEnd(t *testing.T) {
 		if len(recs) != c.ReadsPerBatch {
 			t.Fatalf("%s: %d records, want %d", name, len(recs), c.ReadsPerBatch)
 		}
-		for i, r := range recs {
-			n := i + 1
-			checkRecord(t, c, r, bi+1, 1, n*1000, n*2000, "")
+		for _, r := range recs {
+			checkRecord(t, c, r, 1, "")
 		}
+		all = append(all, recs...)
 	}
+	checkNames(t, all) // the second file's reads follow the first's
 }
 
 func TestGolden_FileOutputPairedEnd(t *testing.T) {
@@ -147,6 +187,7 @@ func TestGolden_FileOutputPairedEnd(t *testing.T) {
 	if err := e.Generate(); err != nil {
 		t.Fatal(err)
 	}
+	var mates [2][]fastqRec
 	for mate, name := range map[int]string{1: "Gold_S1_L003_R1_001.fastq", 2: "Gold_S1_L003_R2_001.fastq"} {
 		data, err := os.ReadFile(filepath.Join(c.OutputDir, name))
 		if err != nil {
@@ -156,8 +197,15 @@ func TestGolden_FileOutputPairedEnd(t *testing.T) {
 		if len(recs) != c.ReadsPerBatch {
 			t.Fatalf("%s: %d records", name, len(recs))
 		}
-		for i, r := range recs {
-			checkRecord(t, c, r, 1, mate, (i+1)*1000, (i+1)*2000, "")
+		for _, r := range recs {
+			checkRecord(t, c, r, mate, "")
+		}
+		mates[mate-1] = recs
+	}
+	checkNames(t, mates[0])
+	for i := range mates[0] {
+		if readName(mates[0][i]) != readName(mates[1][i]) {
+			t.Errorf("pair %d: R1 %s, R2 %s", i+1, readName(mates[0][i]), readName(mates[1][i]))
 		}
 	}
 }
@@ -178,9 +226,10 @@ func TestGolden_GenerateFASTQFile(t *testing.T) {
 	if len(recs) != c.ReadsPerBatch {
 		t.Fatalf("%d records", len(recs))
 	}
-	for i, r := range recs {
-		checkRecord(t, c, r, 5, 2, (i+1)*1000, (i+1)*2000, "")
+	for _, r := range recs {
+		checkRecord(t, c, r, 2, "")
 	}
+	checkNames(t, recs)
 }
 
 func TestGolden_WriterInterleavedPairedWithRG(t *testing.T) {
@@ -196,42 +245,52 @@ func TestGolden_WriterInterleavedPairedWithRG(t *testing.T) {
 	if len(recs) != c.TotalBatches*c.ReadsPerBatch*2 {
 		t.Fatalf("%d records", len(recs))
 	}
-	i := 0
-	for batch := 1; batch <= c.TotalBatches; batch++ {
-		for n := 1; n <= c.ReadsPerBatch; n++ {
-			for mate := 1; mate <= 2; mate++ {
-				checkRecord(t, c, recs[i], batch, mate, n*1000, n*2000, "tumor")
-				i++
-			}
+	var r1 []fastqRec
+	for i := 0; i < len(recs); i += 2 {
+		checkRecord(t, c, recs[i], 1, "tumor")
+		checkRecord(t, c, recs[i+1], 2, "tumor")
+		if readName(recs[i]) != readName(recs[i+1]) {
+			t.Errorf("pair %d: R1 %s, R2 %s", i/2+1, readName(recs[i]), readName(recs[i+1]))
 		}
+		r1 = append(r1, recs[i])
 	}
+	checkNames(t, r1)
 }
 
-func TestGolden_WriterRegionHeaderEncodesStart(t *testing.T) {
+// Region reads are named like any other (#46: names that encoded the start
+// repeated whenever two reads shared one), and their starts are in the
+// truth table.
+func TestGolden_WriterRegionTruth(t *testing.T) {
 	c := goldenConfig(t.TempDir())
-	c.ReadsPerBatch = 200
+	c.ReadsPerBatch = 2000
 	c.TotalBatches = 1
 	e := NewEngine(c)
 	defer e.Close()
 	region := &GenomicRegion{Chromosome: "chr7", Start: 123_400_000, End: 123_400_500}
-	var buf bytes.Buffer
-	if err := e.GenerateToWriter(&buf, GenerateOpts{RefRegion: region}); err != nil {
+	var buf, truth bytes.Buffer
+	if err := e.GenerateToWriter(&buf, GenerateOpts{RefRegion: region, Truth: &truth}); err != nil {
 		t.Fatal(err)
 	}
 	recs := parseFASTQ(t, buf.String())
-	if len(recs) != c.ReadsPerBatch {
-		t.Fatalf("%d records", len(recs))
+	rows := parseTruth(t, truth.Bytes())
+	if len(recs) != c.ReadsPerBatch || len(rows) != len(recs) {
+		t.Fatalf("%d records, %d truth rows", len(recs), len(rows))
 	}
-	for _, r := range recs {
-		checkRecord(t, c, r, 1, 1, -1, -1, "")
-		m := illuminaHeader.FindStringSubmatch(r.header)
-		x, _ := strconv.ParseInt(m[4], 10, 64)
-		y, _ := strconv.ParseInt(m[5], 10, 64)
-		// Header encodes readStart%1e5 and (readStart/1e5)%1e5.
-		start := (region.Start/10_000_000_000)*10_000_000_000 + y*100000 + x
-		if start < region.Start || start >= region.End-int64(c.ReadLength) {
-			t.Errorf("decoded read start %d outside [%d,%d)", start, region.Start, region.End-int64(c.ReadLength))
+	starts := map[int64]int{}
+	for i, r := range recs {
+		checkRecord(t, c, r, 1, "")
+		row := rows[i]
+		if row.name != readName(r) || row.chrom != "chr7" || row.minus || row.length != c.ReadLength {
+			t.Fatalf("read %s: truth row %+v", readName(r), row)
 		}
+		if row.start < region.Start || row.start >= region.End-int64(c.ReadLength) {
+			t.Errorf("read start %d outside [%d,%d)", row.start, region.Start, region.End-int64(c.ReadLength))
+		}
+		starts[row.start]++
+	}
+	checkNames(t, recs)
+	if len(starts) >= len(recs) {
+		t.Fatalf("%d starts for %d reads: the test needs reads that share a start", len(starts), len(recs))
 	}
 }
 

@@ -289,6 +289,23 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
     its noise, so the reference does not separate generated reads from
     real ones; the sample's composition (satellite copy number,
     mitochondria, sex chromosomes) is a model of its own.
+- **Read names (#46).** Generated Illumina reads are named as a NovaSeq
+  6000 names them, `<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>`,
+  with x and y a well of the patterned flow cell's lattice. The lattice
+  is measured, not modelled: the union of the x and y of the first
+  200,000 reads of five NovaSeq 6000 runs is 3,539 x positions from 1009
+  to 32994 (steps of 9 or 10) and 2,304 y positions from 1000 to 37059
+  (steps of 15 or 16), every read of every run is on it, and every read's
+  x index and y index sum to an odd number (4,076,928 wells per tile)
+  (`scripts/acceptance/illumina_names.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/names/`; DRR394916's
+  submitted FASTQ has lost its names). Tiles are numbered as the NovaSeq
+  6000 system guide gives them (surface, swath, tile; SP imaged on the
+  bottom surface only). Reads fill tiles in order at a density set by
+  the run's size: no fewer than 39,000 a tile (ERR15600747's full tiles
+  hold 38,596–39,346, a 39th of an SP lane) and no more than the flow
+  cell's rated output per tile. Names add no draw to the read streams:
+  with the names removed, output is byte-identical to before.
 - **Library GC bias (#36).** Measured per fragment, on the reference
   bases between the outer ends of each proper pair (MAPQ ≥ 30), against
   reads generated without the bias at the run's insert sizes and aligned
