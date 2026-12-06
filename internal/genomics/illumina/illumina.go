@@ -159,6 +159,22 @@
 //     average (0.08 without); mean Q stays within 0.03 of the runs', and
 //     the mates correlate within 0.016 of the runs over pairs without a
 //     run.
+//   - GC-rich and GC-poor reads are poorer (GCQuality, #36). By their true
+//     GC (the reference over the read's span of a proper pair's fragment),
+//     reads without a run of GC 0.75 or more have 2.3 and 2.5 times as
+//     many calls below the top value as those of GC 0.40 to 0.45 in read 1
+//     of DRR394916 and DRR276626 (1.3 in ERR15600747), and those of 0.15
+//     to 0.20 1.12 to 1.2 times; generated without the effect they have
+//     0.86 to 0.99 times. So each GC bin tilts the run-free reads' class
+//     weights toward the poorer classes, raked so that reads of human GC
+//     keep the profile's weights, fitted to each profile's run(s) by
+//     indirect inference against reads generated from GRCh38 without the
+//     effect and refined three times against reads generated with it
+//     (scripts/acceptance/illumina_gcquality.sh). The curve of generated
+//     reads by GC is on average 0.004–0.031 from the runs' (0.05–0.29
+//     without), and the pooled profile's 0.047–0.12 from the three
+//     never-fitted runs' (0.08–0.18 without); mean Q and the mates'
+//     coupling do not change.
 //
 // The context factors were measured on called bases; the engine applies
 // them to the true bases of the fragment and then draws substitutions from
@@ -231,11 +247,17 @@
 // the offsets of a mate's classes are shifted together until its overall
 // low-call rates per base are the run's (fit_channel.py). The context
 // factors do not change with cycle (some do in the real reads: after GG on
-// read 2 the excess of Q11 is largest in the first 30 cycles). Apart from
-// runs of A or T, a read's class does not depend on its sequence, but real
-// reads that are GC-rich (above about 0.65) or GC-poor (below 0.2) are
-// poorer, as are artefacts such as read 2 poly-G (results/class_reads.tsv);
-// so P(Q11) by context follows the measured one less closely than P(Q25).
+// read 2 the excess of Q11 is largest in the first 30 cycles). A read's
+// class depends on its sequence only through its runs of A or T and its
+// GC, but real reads with artefacts such as read 2 poly-G are poorer too
+// (results/class_reads.tsv), so P(Q11) by context follows the measured one
+// less closely than P(Q25). The GC quality effect is one curve per
+// profile, and runs' curves differ: the pooled profile's reads of GC 0.15
+// to 0.20 are 1.17 times as poor as those of 0.40 to 0.45, as in its
+// three runs, while two of the never-fitted runs' are barely poorer, if
+// at all (0.93 to 1.05), and DRR260182, whose GC-rich reads are poorer by
+// less, is 0.02 further from the generated curve with the effect than
+// without it. Reads with a run of A or T take RunWeight whatever their GC.
 // The homopolymer effect leaves out runs of C or G: real reads are poor
 // before them already, as if poor reads made them (the G runs of failing
 // reads 2, ReadThrough and Read2Failure). Runs of 30 or more are 3.7 times
@@ -543,6 +565,10 @@ type QualityParams struct {
 	// Homopolymer is the loss of quality after runs of A or T (#36;
 	// HomopolymerEffect), nil for none.
 	Homopolymer *HomopolymerEffect
+	// GCQuality makes the class weights of a read without a run of A or T
+	// depend on its GC (#36; GCQuality), nil for none. It needs
+	// Homopolymer's classes (HomopolymerEffect.Weight).
+	GCQuality *GCQuality
 }
 
 // lower returns the number of lower bins.
@@ -631,13 +657,21 @@ func (p QualityParams) Validate() error {
 			return err
 		}
 	}
+	if p.GCQuality != nil {
+		if p.Homopolymer == nil || p.Homopolymer.Weight == nil {
+			return fmt.Errorf("GC quality without the homopolymer effect's read classes")
+		}
+		if err := p.GCQuality.validate(len(p.Classes)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-// WithoutHomopolymer returns p without its homopolymer effect (a copy; p
-// is not changed).
+// WithoutHomopolymer returns p without its homopolymer effect and the GC
+// quality effect, which weights its classes (a copy; p is not changed).
 func (p QualityParams) WithoutHomopolymer() QualityParams {
-	p.Homopolymer = nil
+	p.Homopolymer, p.GCQuality = nil, nil
 	return p
 }
 
@@ -758,7 +792,7 @@ func (p QualityParams) average(seq []byte, c, n int) []float64 {
 			}
 		}
 		if hc != nil {
-			cw = hc.weights(seq)
+			cw = p.seqWeights(hc, seq)
 		}
 	}
 	t := make([]float64, nb)
@@ -989,7 +1023,7 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []
 	ki := d.Class
 	if ki < 0 || ki >= len(p.Classes) {
 		if hc != nil {
-			ki = pick(hc.weights(seq[:n]), r.Float64())
+			ki = pick(p.seqWeights(hc, seq[:n]), r.Float64())
 		} else {
 			ki = p.class(r.Float64())
 		}

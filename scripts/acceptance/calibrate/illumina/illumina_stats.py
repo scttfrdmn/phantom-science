@@ -149,6 +149,24 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       pairs, with those classes); homopolymer_free_summary.tsv: its pairs,
       reads and log-likelihoods.
 
+  gcquality OUTDIR REFERENCE.fa FIT.tsv < SAM
+      GC quality (#36): the low calls of reads by their true GC. The pairs
+      of a minimap2 -ax sr SAM stream (mates' records adjacent) that are
+      proper, both mates of MAPQ MIN_MAPQ or more and with an insert at
+      least as long as each read: each read's true bases are the
+      reference's over its span of the fragment (in sequencing
+      orientation), its GC their share of G+C (illumina.GCQuality bins,
+      GQ_EDGES) and its run status whether they have a run of A or T of
+      HPE_MIN or more. gcquality_bins.tsv: by mate, run status and GC bin,
+      the reads, their mean calls below the top value and of each lower bin, and
+      P(10 or more below the top); gcquality_share.tsv: every read without a
+      run of A or T of HPE_MIN or more in its called bases, by mate and the
+      GC bin of its called bases (the GC distribution of the reads;
+      unaligned ones too); gcquality_lowcounts.tsv: every read by its
+      calls below the top value; gcquality_summary.tsv: pairs, pairs used,
+      each mate's mean quality and the correlation of the mates' calls
+      below Q30, over every pair.
+
 All output is tab-separated with a header line.
 """
 
@@ -2174,6 +2192,130 @@ def gc_stats(outdir, ref_path, stream):
                ["sd_length", fmt(math.sqrt(max(lsq / n - (lsum / n) ** 2, 0)) if n else 0)]])
 
 
+# ---------------------------------------------------------------- gcquality
+
+# illumina.GCQuality's bins: lower edges of the read GC bins (the last to 1).
+GQ_EDGES = (0.0, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75)
+GQ_RUN = re.compile(r"A{%d,}|T{%d,}" % (HPE_MIN, HPE_MIN))
+GQ_COMP = str.maketrans("ACGTN", "TGCAN")
+
+
+def gq_bin(seq):
+    """illumina.GCQuality's bin of bases seq (GQ_EDGES), None without
+    A/C/G/T."""
+    gc = seq.count("G") + seq.count("C")
+    acgt = gc + seq.count("A") + seq.count("T")
+    if acgt == 0:
+        return None
+    f = gc / acgt
+    i = 0
+    while i + 1 < len(GQ_EDGES) and f >= GQ_EDGES[i + 1]:
+        i += 1
+    return i
+
+
+def gcquality_stats(outdir, ref_path, fit_path, stream):
+    lower, _ = read_classes(fit_path)
+    heads = read_heads(fit_path)
+    low_chars = [chr(33 + q) for q in lower]
+    ref = FastaSlices(ref_path)
+    # the top value: the one of FIT.tsv's error_q<q> parameters above the
+    # lower bins
+    with open(fit_path, encoding="ascii") as f:
+        tops = [int(m.group(1)) for m in (re.match(r"error_q(\d+)\t", l) for l in f) if m]
+    top = chr(33 + max(tops))
+    bins = {}  # (mate, run, bin) -> [reads, below top, n_b..., reads with 10 or more below top]
+    share = {}  # (mate, bin) -> reads
+    qsum, qn = [0, 0, 0], [0, 0, 0]  # per mate: quality sum, calls
+    lowcounts = {}  # (mate, calls below top) -> reads
+    below30 = []  # per pair: the mates' calls below Q30
+    pairs = used = 0
+    recs = []
+
+    def pair(a, b):
+        nonlocal used
+        if a[1] & 0x40 == b[1] & 0x40:
+            return
+        for f in (a, b):
+            if not f[1] & 0x2 or f[1] & 0xC or f[4] < MIN_MAPQ or f[6] != "=" or f[8] == 0 or abs(f[8]) < len(f[9]):
+                return
+        tlen = abs(a[8])
+        start = min(a[3], b[3]) - 1
+        if a[2] not in ref.fai or start < 0:
+            return
+        frag = ref.bases(a[2], start, start + tlen).decode("ascii")
+        if len(frag) < tlen or sum(frag.count(x) for x in "ACGT") < 0.9 * tlen:
+            return
+        used += 1
+        for f in (a, b):
+            mate = 1 if f[1] & 0x40 else 2
+            n = len(f[9])
+            q = f[10]
+            if f[1] & 0x10:  # the read is the fragment's end, reverse complemented
+                true = frag[tlen - n:].translate(GQ_COMP)[::-1]
+                q = q[::-1]
+            else:
+                true = frag[:n]
+            g = gq_bin(true)
+            if g is None:
+                continue
+            run = 1 if GQ_RUN.search(true) else 0
+            h = heads[mate]
+            c = tuple(q.count(ch, h) for ch in low_chars)
+            below = sum(1 for ch in q if ch != top)
+            v = bins.get((mate, run, g))
+            if v is None:
+                v = bins[(mate, run, g)] = [0, 0] + [0] * len(c) + [0]
+            v[0] += 1
+            v[1] += below
+            for i, x in enumerate(c):
+                v[2 + i] += x
+            v[-1] += below >= 10
+
+    for line in stream:
+        if line.startswith("@"):
+            continue
+        f = line.split("\t", 11)
+        flag = int(f[1])
+        if flag & 0x900:
+            continue
+        rec = (f[0], flag, f[2], int(f[3]), int(f[4]), f[5], f[6], int(f[7]), int(f[8]), f[9], f[10])
+        s, q = rec[9], rec[10]
+        mate = 1 if flag & 0x40 else 2
+        qsum[mate] += sum(q.encode("ascii")) - 33 * len(q)
+        qn[mate] += len(q)
+        k = (mate, sum(1 for ch in q if ch != top))
+        lowcounts[k] = lowcounts.get(k, 0) + 1
+        if flag & 0x10:
+            s = s.translate(GQ_COMP)[::-1]
+        if not GQ_RUN.search(s):
+            g = gq_bin(s)
+            if g is not None:
+                k = (1 if flag & 0x40 else 2, g)
+                share[k] = share.get(k, 0) + 1
+        if recs and recs[0][0] == rec[0]:
+            pairs += 1
+            pair(recs[0], rec)
+            a, b = (recs[0], rec) if recs[0][1] & 0x40 else (rec, recs[0])
+            below30.append((sum(1 for ch in a[10] if ch < "?"), sum(1 for ch in b[10] if ch < "?")))
+            recs = []
+        else:
+            recs = [rec]
+    nl = len(lower)
+    write_tsv(os.path.join(outdir, "gcquality_bins.tsv"),
+              ["mate", "run", "gc_bin", "gc_from", "reads", "mean_below_top"] + [f"mean_q{x}" for x in lower] + ["p10"],
+              [[m, r, g, GQ_EDGES[g], v[0], fmt(v[1] / v[0])] + [fmt(x / v[0]) for x in v[2:2 + nl]] + [fmt(v[-1] / v[0])]
+               for (m, r, g), v in sorted(bins.items())])
+    write_tsv(os.path.join(outdir, "gcquality_share.tsv"), ["mate", "gc_bin", "gc_from", "reads"],
+              [[m, g, GQ_EDGES[g], n] for (m, g), n in sorted(share.items())])
+    write_tsv(os.path.join(outdir, "gcquality_lowcounts.tsv"), ["mate", "below_top", "reads"],
+              [[m, c, n] for (m, c), n in sorted(lowcounts.items())])
+    corr = statistics.correlation(*zip(*below30)) if len(below30) > 2 else 0
+    write_tsv(os.path.join(outdir, "gcquality_summary.tsv"), ["key", "value"],
+              [["pairs", pairs], ["pairs_used", used], ["mean_q_r1", fmt(qsum[1] / max(qn[1], 1))],
+               ["mean_q_r2", fmt(qsum[2] / max(qn[2], 1))], ["mate_corr_below_q30", fmt(corr)]])
+
+
 # ---------------------------------------------------------------- readthrough
 
 READ2_FAILURE_G = 0.8  # share of G calls that makes a read 2 a failure
@@ -2339,6 +2481,8 @@ def main(argv):
         channel_stats(outdir, argv[3:5], argv[5])
     elif cmd == "homopolymer" and (len(argv) == 6 or len(argv) == 7 and argv[6] == "classes"):
         homopolymer_stats(outdir, argv[3:5], argv[5], len(argv) == 7)
+    elif cmd == "gcquality" and len(argv) == 5:
+        gcquality_stats(outdir, argv[3], argv[4], sys.stdin)
     elif cmd == "structure" and len(argv) in (5, 6):
         structure_stats(outdir, argv[3:5], *argv[5:])
     else:

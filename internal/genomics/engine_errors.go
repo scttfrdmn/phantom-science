@@ -247,9 +247,10 @@ func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate int, d i
 }
 
 // mateParams returns the binned quality models of the two mates of prof:
-// without their channel effects when illumina.channels is "none", and
-// without their homopolymer effects when illumina.homopolymer is "none"
-// (#36).
+// without their channel effects when illumina.channels is "none", without
+// their homopolymer effects (and the GC quality effects, which weight
+// their classes) when illumina.homopolymer is "none", and without their GC
+// quality effects when illumina.gc_quality is "none" (#36).
 func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, illumina.QualityParams) {
 	r1, r2 := prof.Read1, prof.Read2
 	if e.config.Illumina.Channels == types.IlluminaChannelsNone {
@@ -257,6 +258,9 @@ func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, ill
 	}
 	if e.config.Illumina.Homopolymer == types.IlluminaHomopolymerNone {
 		r1, r2 = r1.WithoutHomopolymer(), r2.WithoutHomopolymer()
+	}
+	if e.config.Illumina.GCQuality == types.IlluminaGCQualityNone {
+		r1, r2 = r1.WithoutGCQuality(), r2.WithoutGCQuality()
 	}
 	return r1, r2
 }
@@ -267,7 +271,8 @@ func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, ill
 // independently (single-end reads, models other than binned Illumina
 // qualities). It draws from r. With homopolymer effects the classes' joint
 // weights are those for whether each mate of n cycles of the fragment frag
-// has a run (illumina.PairParams.WithHomopolymer).
+// has a run (illumina.PairParams.WithHomopolymer), and with GC quality
+// effects also for each run-free mate's GC (illumina.GCPairs).
 func (e *Engine) pairDraws() func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw {
 	if !e.config.PairedEnd || !e.binnedQualities() {
 		return nil
@@ -281,6 +286,14 @@ func (e *Engine) pairDraws() func(r *rand.Rand, frag []byte, n int) [2]illumina.
 	h1, h2 := r1.Homopolymer, r2.Homopolymer
 	if h1 == nil || h2 == nil {
 		return func(r *rand.Rand, _ []byte, _ int) [2]illumina.ReadDraw { return pp.Draw(r, channels) }
+	}
+	if gp := pp.WithGCQuality(r1, r2); gp != nil {
+		return func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw {
+			// Read 2 reads the fragment's end reverse complemented: its
+			// runs of A or T and its GC are the end's.
+			w := min(n, len(frag))
+			return gp.For(frag[:w], frag[len(frag)-w:]).Draw(r, channels)
+		}
 	}
 	return func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw {
 		// Read 2 reads the fragment's end reverse complemented: its runs

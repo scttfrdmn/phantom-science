@@ -124,6 +124,10 @@ type PlatformConfig struct {
 	// IlluminaHomopolymer is SequencerConfig.Illumina.Homopolymer: empty
 	// or "profile" (the profile's homopolymer effect), or "none".
 	IlluminaHomopolymer string
+	// IlluminaGCQuality is SequencerConfig.Illumina.GCQuality: empty or
+	// "profile" (the profile's GC quality effect, with the homopolymer
+	// effect), or "none".
+	IlluminaGCQuality string
 
 	// ReferencePath and ReferenceRegion are SequencerConfig.ReferencePath
 	// and ReferenceRegion: with a reference FASTA every read is a fragment
@@ -167,7 +171,7 @@ func (c *PlatformConfig) sequencerConfig() types.SequencerConfig {
 		Population:             c.Population,
 		ErrorModel:             types.ErrorModelSpec{Tier: c.ErrorTier},
 		ReadLengthDistribution: c.ReadLengthDistribution,
-		Illumina:               types.IlluminaSpec{QualityModel: c.IlluminaQualityModel, Profile: c.IlluminaProfile, Channels: c.IlluminaChannels, Homopolymer: c.IlluminaHomopolymer},
+		Illumina:               types.IlluminaSpec{QualityModel: c.IlluminaQualityModel, Profile: c.IlluminaProfile, Channels: c.IlluminaChannels, Homopolymer: c.IlluminaHomopolymer, GCQuality: c.IlluminaGCQuality},
 		ReferencePath:          c.ReferencePath,
 		ReferenceRegion:        c.ReferenceRegion,
 		PairedEnd:              c.PairedEnd,
@@ -214,6 +218,7 @@ func (c *PlatformConfig) AlternativeQualityModel() *PlatformConfig {
 			out.IlluminaProfile = "" // profiles are binned models
 			out.IlluminaChannels = ""
 			out.IlluminaHomopolymer = ""
+			out.IlluminaGCQuality = ""
 		}
 	}
 	return out

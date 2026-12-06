@@ -67,6 +67,21 @@ on `main` but not in a tagged release yet.
     output; `illumina.homopolymer: none` (`--illumina-homopolymer none`)
     turns it off (it costs about 12 % more CPU). Runs of C or G are left
     out;
+  - poorer GC-rich and GC-poor reads (unreleased): by their true GC, real
+    reads without a run of GC 0.75 or more have 2.3 and 2.5 times as many
+    calls below the top value as those of GC 0.40 to 0.45 in read 1 of
+    DRR394916 and DRR276626 (1.3 in ERR15600747), and those of 0.15 to
+    0.20 1.12–1.2 times, where the model without the effect gave GC-rich
+    reads slightly fewer. Each GC bin weights the read classes toward the
+    poorer ones, fitted to each profile's run(s); generated reads follow
+    the run's curve by GC to 0.004–0.031 on average (0.05–0.29 without),
+    and `novaseq6000-pooled` is closer to two of the three never-fitted
+    runs (0.047–0.055 against 0.15–0.18 in read 1) and 0.02 further from
+    the third (DRR260182), with mean quality, the mates' coupling and the
+    classifiers unchanged (`scripts/acceptance/illumina_gcquality.sh`).
+    This changes default output; `illumina.gc_quality: none`
+    (`--illumina-gc-quality none`) turns it off (it costs about 7 % more
+    CPU);
   - substitutions at the measured, cycle-dependent rates of each bin (for
     DRR276626: Q37 3.2e-4; Q25 0.07–0.25%; Q11 2.9–8.3%) with the measured substitution
     spectrum (C→A and G→T dominate); Q2 bases are `N`.

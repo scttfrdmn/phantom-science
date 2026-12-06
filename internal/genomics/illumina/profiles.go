@@ -216,6 +216,9 @@ func (p *Profile) Validate() error {
 		(hj[0] == nil || !p.Pairs.Coupled() || p.Read1.hpClasses([]byte{}) == nil || p.Read2.hpClasses([]byte{}) == nil) {
 		return fmt.Errorf("%s: joint class weights for homopolymer classes, but not both mates have them (or none for mates without a run)", p.Name)
 	}
+	if (p.Read1.GCQuality == nil) != (p.Read2.GCQuality == nil) {
+		return fmt.Errorf("%s: a GC quality effect for one mate only", p.Name)
+	}
 	if !(p.Pairs.ChannelCorr >= 0 && p.Pairs.ChannelCorr <= 1) {
 		return fmt.Errorf("%s: mate channel correlation %g", p.Name, p.Pairs.ChannelCorr)
 	}

@@ -50,7 +50,7 @@ func writeGenerateConfig(t *testing.T, readLength, reads int) string {
 
 func TestGenerateCommand_NewFlags(t *testing.T) {
 	for _, name := range []string{"seed", "platform", "read-length-dist", "read-length-n50", "read-length-median",
-		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "illumina-channels", "illumina-homopolymer", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
+		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "illumina-channels", "illumina-homopolymer", "illumina-gc-quality", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
 		if generateCmd.Flags().Lookup(name) == nil {
 			t.Errorf("generateCmd should have --%s flag", name)
 		}
@@ -550,5 +550,43 @@ func TestGenerateStdout_InvalidHMMModelPathFails(t *testing.T) {
 	}
 	if len(out) != 0 {
 		t.Errorf("stdout has %d bytes, want none: %q", len(out), out[:min(len(out), 80)])
+	}
+}
+
+// --illumina-gc-quality reaches the engine: none changes the output (reads
+// of uniform bases have GC near 0.5, whose class weights differ a little
+// from the homopolymer effect's), profile needs the homopolymer effect,
+// and an unknown value fails.
+func TestGenerate_IlluminaGCQualityFlag(t *testing.T) {
+	run := func(kv ...string) (string, error) {
+		flags := map[string]string{"config": writeGenerateConfig(t, 150, 500), "stdout": "true", "seed": "3"}
+		for i := 0; i < len(kv); i += 2 {
+			flags[kv[i]] = kv[i+1]
+		}
+		setGenerateFlags(t, flags)
+		var out bytes.Buffer
+		err := runGenerate(generateCmd, &out)
+		return out.String(), err
+	}
+	def, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := run("illumina-gc-quality", "profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := run("illumina-gc-quality", "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def != prof || def == none {
+		t.Errorf("output by default and with profile the same: %v; with none: %v", def == prof, def == none)
+	}
+	if _, err := run("illumina-gc-quality", "profile", "illumina-homopolymer", "none"); err == nil || !strings.Contains(err.Error(), "needs homopolymer profile") {
+		t.Errorf("GC quality without the homopolymer effect: err = %v", err)
+	}
+	if _, err := run("illumina-gc-quality", "high"); err == nil || !strings.Contains(err.Error(), "unknown illumina gc_quality") {
+		t.Errorf("unknown value: err = %v", err)
 	}
 }

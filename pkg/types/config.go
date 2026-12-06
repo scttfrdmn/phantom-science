@@ -266,6 +266,10 @@ const (
 	// values of IlluminaSpec.Homopolymer.
 	IlluminaHomopolymerProfile = "profile"
 	IlluminaHomopolymerNone    = "none"
+	// IlluminaGCQualityProfile and IlluminaGCQualityNone are the values
+	// of IlluminaSpec.GCQuality.
+	IlluminaGCQualityProfile = "profile"
+	IlluminaGCQualityNone    = "none"
 	// The default insert size is lognormal with the mean and SD measured on
 	// proper pairs of NovaSeq 6000 run DRR276626 aligned to GRCh38 (454.5 ±
 	// 99.8, right-skewed; scripts/acceptance/illumina_calibrate.sh), the
@@ -357,6 +361,13 @@ type IlluminaSpec struct {
 	// channels, it belongs to the instrument, so the default profile has
 	// it too. It needs quality_model binned.
 	Homopolymer string `json:"homopolymer,omitempty" yaml:"homopolymer,omitempty"`
+	// GCQuality is the loss of quality of GC-rich and GC-poor reads
+	// (#36): "profile", the read classes of a read without a run of A or T
+	// depend on its GC, as in the profile's run(s); or "none". Empty means
+	// "profile" with the homopolymer effect, whose read classes it
+	// weights, and "none" without it. It needs quality_model binned and
+	// homopolymer profile.
+	GCQuality string `json:"gc_quality,omitempty" yaml:"gc_quality,omitempty"`
 }
 
 // InsertSizeSpec is the fragment (insert) length distribution of paired-end
@@ -460,6 +471,18 @@ func (s IlluminaSpec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown illumina homopolymer %q: want profile or none", s.Homopolymer)
+	}
+	switch s.GCQuality {
+	case "", IlluminaGCQualityNone:
+	case IlluminaGCQualityProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina gc_quality profile needs quality_model binned, not %s", s.QualityModel)
+		}
+		if s.Homopolymer == IlluminaHomopolymerNone {
+			return fmt.Errorf("illumina gc_quality profile needs homopolymer profile, whose read classes it weights")
+		}
+	default:
+		return fmt.Errorf("unknown illumina gc_quality %q: want profile or none", s.GCQuality)
 	}
 	is := s.InsertSize
 	switch is.Dist {

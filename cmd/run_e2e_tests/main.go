@@ -62,7 +62,10 @@ type CommandLineArgs struct {
 	// illuminaHomopolymer is illumina.homopolymer of the generated reads
 	// (empty: the profile's).
 	illuminaHomopolymer string
-	help                bool
+	// illuminaGCQuality is illumina.gc_quality of the generated reads
+	// (empty: the profile's).
+	illuminaGCQuality string
+	help              bool
 }
 
 func main() {
@@ -148,6 +151,8 @@ func parseCommandLineArgs() *CommandLineArgs {
 		"Illumina channel strengths of the generated reads: profile or none (default profile)")
 	flag.StringVar(&args.illuminaHomopolymer, "illumina-homopolymer", "",
 		"Illumina homopolymer effect of the generated reads: profile or none (default profile)")
+	flag.StringVar(&args.illuminaGCQuality, "illumina-gc-quality", "",
+		"Illumina GC quality effect of the generated reads: profile or none (default profile with the homopolymer effect)")
 	flag.BoolVar(&args.help, "help", false, "Show this help message")
 	flag.Parse()
 	return args
@@ -571,9 +576,11 @@ type Report struct {
 	IlluminaChannels string `json:"illumina_channels,omitempty"`
 	// IlluminaHomopolymer is -illumina-homopolymer (empty: the profile's).
 	IlluminaHomopolymer string `json:"illumina_homopolymer,omitempty"`
-	RealFASTQ           string `json:"real_fastq,omitempty"`
-	RealFASTQ2          string `json:"real_fastq2,omitempty"`
-	RealError           string `json:"real_fastq_error,omitempty"`
+	// IlluminaGCQuality is -illumina-gc-quality (empty: the profile's).
+	IlluminaGCQuality string `json:"illumina_gc_quality,omitempty"`
+	RealFASTQ         string `json:"real_fastq,omitempty"`
+	RealFASTQ2        string `json:"real_fastq2,omitempty"`
+	RealError         string `json:"real_fastq_error,omitempty"`
 	// RealFASTQB, RealFASTQB2 and CrossRun are the second real run and its
 	// comparison with the first (-real-fastq-b).
 	RealFASTQB  string            `json:"real_fastq_b,omitempty"`
@@ -630,7 +637,7 @@ func loadReal(path, path2 string, n int) (*testing.SyntheticData, error) {
 func runAll(f *testing.E2EFramework, platforms []testing.SequencingPlatform, args *CommandLineArgs) *Report {
 	start := time.Now()
 	report := &Report{StartedAt: start, Seed: args.seed, Quick: args.quick, ReadsPerSet: args.readsPerSet(),
-		Paired: args.pairedRun(), Bases: basesOf(args), IlluminaProfile: args.illuminaProfile, IlluminaChannels: args.illuminaChannels, IlluminaHomopolymer: args.illuminaHomopolymer, RealFASTQ: args.realFASTQ, RealFASTQ2: args.realFASTQ2,
+		Paired: args.pairedRun(), Bases: basesOf(args), IlluminaProfile: args.illuminaProfile, IlluminaChannels: args.illuminaChannels, IlluminaHomopolymer: args.illuminaHomopolymer, IlluminaGCQuality: args.illuminaGCQuality, RealFASTQ: args.realFASTQ, RealFASTQ2: args.realFASTQ2,
 		RealFASTQB: args.realFASTQB, RealFASTQB2: args.realFASTQB2}
 
 	var real *testing.SyntheticData
@@ -682,6 +689,7 @@ func runPlatform(f *testing.E2EFramework, platform testing.SequencingPlatform, r
 		c.ReferencePath, c.ReferenceRegion = args.reference, args.region
 		if c.EnginePlatform == "illumina" {
 			c.IlluminaProfile, c.IlluminaChannels, c.IlluminaHomopolymer = args.illuminaProfile, args.illuminaChannels, args.illuminaHomopolymer
+			c.IlluminaGCQuality = args.illuminaGCQuality
 		}
 		if reads > 0 {
 			c.Reads = reads
@@ -952,6 +960,9 @@ func printReport(w io.Writer, r *Report, args *CommandLineArgs) {
 	}
 	if r.IlluminaHomopolymer != "" {
 		fmt.Fprintf(w, "Illumina homopolymer: %s\n", r.IlluminaHomopolymer)
+	}
+	if r.IlluminaGCQuality != "" {
+		fmt.Fprintf(w, "Illumina GC quality: %s\n", r.IlluminaGCQuality)
 	}
 
 	fmt.Fprintln(w, "\nREADS (computed from the generated FASTQ)")

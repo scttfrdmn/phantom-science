@@ -88,7 +88,7 @@ func TestHomopolymerEffect_Expected(t *testing.T) {
 // homopolymer effect adding add to both lower bins after a run of 10 or
 // more, and nothing before or inside it.
 func hpParams(add float64) QualityParams {
-	p := profileDRR394916.Read1.WithoutChannels()
+	p := profileDRR394916.Read1.WithoutChannels().WithoutGCQuality()
 	p.Stick = make([]float64, len(p.Stick))
 	none := []float64{0, 0}
 	p.Homopolymer = &HomopolymerEffect{Lengths: []int{10}, Offsets: []int{-5, 0, 1},

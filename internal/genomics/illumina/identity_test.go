@@ -28,7 +28,9 @@ import (
 // channel effects and what the model draws with them, without the
 // homopolymer effect (channelWant, taken when they were introduced), and
 // homopolymerDigest the homopolymer effects and what the model draws with
-// both (homopolymerWant, likewise).
+// both, without the GC quality effect (homopolymerWant, likewise), and
+// gcqualityDigest the GC quality effects and what the model draws with all
+// three (gcqualityWant, likewise).
 var identityWant = map[string][2]string{
 	"novaseq6000-pooled": {"9baa2b388cf1deae72902782c5dc35c04bbf24105a1a84bd35c8b6560b8d4bd0",
 		"e544635bff99e7b3e4946db65d5bdd528cf40a6ddcd4b2fe613a472d0e71682d"},
@@ -54,6 +56,14 @@ var homopolymerWant = map[string]string{
 	"novaseq6000-drr394916":   "3d9f0de0add1c825f07daae0e413677f632aca95f839663314a3235f3f62e047",
 	"novaseq6000-drr276626":   "24b779db5cfcbec886cb9bba7fdbeee1cd42a0e58c391ac1ccfee28bd198fad6",
 	"novaseq6000-err15600747": "d9c7fa4ad27e50045160933735ba7d953a3eb4ae753dd96f1b2f997c4e3e2990",
+}
+
+// gcqualityWant pins gcqualityDigest, per profile.
+var gcqualityWant = map[string]string{
+	"novaseq6000-pooled":      "c0696ae884ba0cb1a816329ed357e4388a00972fa7e33f758f8a731a7632e82f",
+	"novaseq6000-drr394916":   "4ad2480d9ed211f7bb92849075e3975d0c57bda89a0bdbc8087b621e48dc17df",
+	"novaseq6000-drr276626":   "c127eb90d3746609af2ec03bd1f93094d2d522f1781d47466b6215fad09b0f93",
+	"novaseq6000-err15600747": "9439b08f30a8e9b721da2e6243f9f8e120ad6703bd2dc12b99b024cd1e12ffed",
 }
 
 // linearWant pins the linear model's substitutions (ApplyErrors,
@@ -272,6 +282,70 @@ func withoutEffects(p *Profile) *Profile {
 	return q
 }
 
+// withoutGCQuality returns p without its reads' GC quality effects, the
+// model of illumina.gc_quality none.
+func withoutGCQuality(p *Profile) *Profile {
+	q := *p
+	q.Read1, q.Read2 = p.Read1.WithoutGCQuality(), p.Read2.WithoutGCQuality()
+	return &q
+}
+
+// gcqualityDigest hashes p's GC quality effects (bins and class weights)
+// and what the model draws with them (and the channel and homopolymer
+// effects) from fixed seeds, for reads of GC from 0.1 to 0.9, with and
+// without runs of A or T.
+func gcqualityDigest(p *Profile) string {
+	d := newDigest()
+	for _, q := range []QualityParams{p.Read1, p.Read2} {
+		g := q.GCQuality
+		if g == nil {
+			d.i(0)
+			continue
+		}
+		d.i(1, len(g.Edges))
+		d.f(g.Edges...)
+		for _, row := range g.Weight {
+			d.f(row...)
+		}
+	}
+	gp := p.Pairs.WithGCQuality(p.Read1, p.Read2)
+	r, sr := newRand(800), newRand(801)
+	for _, n := range []int{151, 150, 40, 300} {
+		for range 500 {
+			gc := 0.1 + 0.8*sr.Float64()
+			seq := make([]byte, n)
+			for i := range seq {
+				if sr.Float64() < gc {
+					seq[i] = "GC"[sr.IntN(2)]
+				} else {
+					seq[i] = "AT"[sr.IntN(2)]
+				}
+			}
+			if sr.IntN(4) == 0 {
+				at := sr.IntN(n)
+				for i := range min(6+sr.IntN(20), n-at) {
+					seq[at+i] = 'A'
+				}
+			}
+			mate2 := identitySeq(sr, n)
+			pairs := p.Pairs
+			if gp != nil {
+				pairs = gp.For(seq, mate2)
+			}
+			pair := pairs.Draw(r, true)
+			for mate, q := range []QualityParams{p.Read1, p.Read2} {
+				s := [][]byte{seq, mate2}[mate]
+				d.b(q.QualitiesForDraw(r, s, pair[mate]))
+				d.b(q.QualitiesFor(r, s))
+				for c := 0; c < n; c += 7 {
+					d.f(q.TargetFor(s, c)...)
+				}
+			}
+		}
+	}
+	return d.sum()
+}
+
 // withoutHomopolymer returns p without its reads' homopolymer effects.
 func withoutHomopolymer(p *Profile) *Profile {
 	q := *p
@@ -441,8 +515,14 @@ func TestNovaSeqProfiles_Identity(t *testing.T) {
 		if p.Read1.Homopolymer == nil || p.Read2.Homopolymer == nil {
 			t.Errorf("%s: no homopolymer effects", name)
 		}
-		if got := homopolymerDigest(p); got != homopolymerWant[name] {
+		if got := homopolymerDigest(withoutGCQuality(p)); got != homopolymerWant[name] {
 			t.Errorf("%s: homopolymer digest %s, want %s", name, got, homopolymerWant[name])
+		}
+		if p.Read1.GCQuality == nil || p.Read2.GCQuality == nil {
+			t.Errorf("%s: no GC quality effects", name)
+		}
+		if got := gcqualityDigest(p); got != gcqualityWant[name] {
+			t.Errorf("%s: GC quality digest %s, want %s", name, got, gcqualityWant[name])
 		}
 	}
 	if got := linearDigest(); got != linearWant {

@@ -464,12 +464,73 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
       its cause is not settled.
     - Runs of C or G are left out: real reads are poor before them
       already, as if poor reads made them.
-    - GC-rich and GC-poor reads are still not poorer, and the mates'
-      strengths are independent.
+    - The mates' strengths are independent.
     - The effect follows the read's true bases: reads of uniform bases
       have fewer runs, and are 0.1–0.14 better in mean Q than the
       profile's.
     - Generation takes about 12 % more CPU.
+- **GC quality effect (#36).** Real reads that are GC-rich or GC-poor are
+  poorer (`scripts/acceptance/illumina_gcquality.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/gcquality/`):
+  - Measure: each read's true GC is the share of G and C in GRCh38 over its
+    span of a proper pair's fragment (minimap2 -ax sr, both mates MAPQ 30
+    or more, insert at least the read length). The called bases would
+    count the G calls of failing reads and the adapter of short inserts,
+    and make poor reads look GC-rich. Over the reads without a run of A or
+    T of 8 or more, the mean calls below the top value by GC bin (0, 0.15,
+    0.2, then steps of 0.05 to 0.75 or more), relative to GC 0.40–0.45, is
+    the statistic: aligned real reads are better than generated ones at
+    every GC, because their poor artefacts (clipped, unmapped) do not
+    align, so only the curve's shape is compared. At GC 0.75 or more, read
+    1 has 2.28 (DRR394916), 2.52 (DRR276626) and 1.29 (ERR15600747) times
+    as many low calls as at 0.40–0.45 (read 2: 1.59, 2.04, 1.08), and the
+    never-fitted runs 1.43 (DRR260182), 1.94 (ERR12737258) and 1.83
+    (SRR30646135); at 0.15–0.20, the fitted runs 1.12–1.20. Generated
+    without the effect, GC-rich reads have slightly fewer (0.86–0.99): the
+    classes' context factors make them better.
+  - Model (`illumina.GCQuality`): a read without a run takes the class
+    weights of its GC bin, the homopolymer effect's run-free weights
+    tilted toward the poorer classes, W[g][k] ∝ Weight[k]·exp(β[g]·L[k])
+    with L[k] class k's mean low calls, then raked (iterative proportional
+    fitting) so that over the GC distribution of the run-free reads they
+    average to Weight: reads of human GC keep the profile's per-cycle
+    fractions, and β of the reference bin is 0. A read with a run keeps
+    RunWeight. The mates' joint class weights are tilted by both mates'
+    factors, J'[k1][k2] ∝ J[k1][k2]·f1[k1]·f2[k2] with f = W[g]/Weight, so
+    the coupling is kept. The read's GC bin is that of its true bases;
+    the effect draws no extra random values.
+  - Fit: indirect inference. β[g] moves by log(R[g]/M[g]) over a slope of
+    log M in β, R the run's curve (the mean of the runs' for the pooled
+    profile) and M that of reads generated without the effect (fit) or
+    with the current fit (refine, three rounds). The first step takes the
+    tilt's own slope at β = 0 (the variance of L over its mean); generated
+    reads responded 1.5–2.5 times as much (the tilt is convex in β, and
+    the mates' joint weights pass each mate's tilt to the other), so the
+    refine rounds take the secant of the last two measurements, bounded to
+    0.5–4 times the tilt's slope. With the tilt's slope alone the rounds
+    oscillated (drr276626 read 1 at GC 0.75 or more: 8.0 after the fit, 1.7
+    after one round and 2.25 after three, against the run's 2.52).
+  - Closed loop (mean over the GC bins with 200 reads or more of |relative
+    curve − run's|): 0.006 and 0.015 (pooled, read 1 and 2), 0.004 and
+    0.013 (drr394916), 0.010 and 0.031 (drr276626), 0.009 and 0.006
+    (err15600747), against 0.05–0.29 without the effect. The pooled
+    profile against the never-fitted runs: 0.055 and 0.053 (ERR12737258;
+    0.185 and 0.109 without), 0.047 and 0.095 (SRR30646135; 0.150 and
+    0.110), 0.119 and 0.090 (DRR260182; 0.098 and 0.076). Mean Q moves by
+    0.015 or less, the distribution of low calls per read by 0.0016 or
+    less, and the mates' correlation below Q30 by 0.005 or less.
+  - Classifiers (`classifier_gcquality.tsv`, with minus without): every
+    change is from −0.0022 to +0.0032, within the classifiers' noise.
+  - Costs and limits:
+    - The curve is one per profile, and runs differ: DRR260182's GC-rich
+      reads are poorer by less than the pooled runs' and its reads of GC
+      0.50–0.60 are better, so the pooled effect takes it 0.02 further
+      from its curve; ERR12737258's and SRR30646135's GC-poor reads are
+      barely poorer, if at all (0.93–1.05), where the pooled runs' are
+      1.15–1.18.
+    - GC 0.75 or more is one bin of about 250 reads per run.
+    - Reads with a run of A or T take RunWeight whatever their GC.
+    - Generation takes about 7 % more CPU.
 - **Qualities now depend on the read's bases (#35)**, which brought the
   quality classifier from 0.586 to 0.524. Real NovaSeq qualities depend on
   the base's context more than on the base itself (R1 P(Q25) 0.047 after TT,
@@ -497,7 +558,8 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
   of its own run, and real runs differ that much from each other. Part of
   the remaining per-read signal is in per-base mean quality and read-level
   effects (GC-rich, homopolymer and poly-G reads are poorer in real data;
-  the homopolymer effect above now models runs of A or T).
+  the homopolymer and GC quality effects above now model runs of A or T
+  and GC).
   Read 2 also shows poly-G 4-mers in real data.
 - A single region biases composition (chr22: sequence 0.618), so the
   whole-genome reference is the meaningful comparison.

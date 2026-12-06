@@ -461,7 +461,9 @@ func TestIlluminaSpec_DefaultsAndValidate(t *testing.T) {
 		t.Errorf("explicit errors overridden: %q", l.Errors)
 	}
 	for _, ok := range []IlluminaSpec{{}, {QualityModel: "linear"}, {InsertSize: InsertSizeSpec{Dist: "lognormal", Mean: 500, SD: 100, Min: 100, Max: 2000}},
-		{Homopolymer: IlluminaHomopolymerProfile}, {Homopolymer: IlluminaHomopolymerNone}, {QualityModel: "linear", Homopolymer: IlluminaHomopolymerNone}} {
+		{Homopolymer: IlluminaHomopolymerProfile}, {Homopolymer: IlluminaHomopolymerNone}, {QualityModel: "linear", Homopolymer: IlluminaHomopolymerNone},
+		{GCQuality: IlluminaGCQualityProfile}, {Homopolymer: IlluminaHomopolymerProfile, GCQuality: IlluminaGCQualityProfile},
+		{Homopolymer: IlluminaHomopolymerNone, GCQuality: IlluminaGCQualityNone}, {QualityModel: "linear", GCQuality: IlluminaGCQualityNone}} {
 		if err := ok.Validate(); err != nil {
 			t.Errorf("%+v: %v", ok, err)
 		}
@@ -472,6 +474,9 @@ func TestIlluminaSpec_DefaultsAndValidate(t *testing.T) {
 		{InsertSize: InsertSizeSpec{Min: -1}}, {InsertSize: InsertSizeSpec{Min: 500, Max: 400}},
 		{InsertSize: InsertSizeSpec{Max: 100}}, {InsertSize: InsertSizeSpec{Min: 1000}},
 		{Homopolymer: "gc"}, {QualityModel: "linear", Homopolymer: IlluminaHomopolymerProfile},
+		// GC quality weights the homopolymer effect's read classes
+		{GCQuality: "high"}, {QualityModel: "linear", GCQuality: IlluminaGCQualityProfile},
+		{Homopolymer: IlluminaHomopolymerNone, GCQuality: IlluminaGCQualityProfile},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)

@@ -18,6 +18,7 @@ is missing.
 | `illumina_readthrough.sh` | Adapter read-through of short inserts and read-2 failures: each run's share and calls, each profile's fit, the closed loop, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/readthrough/` (see below) |
 | `illumina_channels.sh` | Channel strengths: how unevenly each read's low calls fall on its bases and how alike the mates are, against reads generated without the effect; each profile's fit and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-04: results in `calibrate/illumina/results/channels/` (see below) |
 | `illumina_homopolymer.sh` | Homopolymer effect: the low calls before, inside and after runs of A or T against reads without one, by run length and distance; each profile's fit (additions, strengths, stickiness, the read classes of reads with and without a run, the mates' joint weights) and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-05: results in `calibrate/illumina/results/homopolymer/` (see below) |
+| `illumina_gcquality.sh` | GC quality: the low calls of reads without a run of A or T by their true GC (aligned with minimap2) against reads generated without the effect; each profile's fit of GC-dependent class weights and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-06: results in `calibrate/illumina/results/gcquality/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -689,3 +690,93 @@ downloaded.
 Every classifier changes by −0.0055 to +0.0044, within its noise. Read 2's
 cycles 81 or more after a run of 8 or 9 get about twice the run's loss;
 runs of C or G are left out (see `docs/SCIENTIFIC_VALIDATION.md`).
+
+## illumina_gcquality.sh (#36)
+
+```sh
+MMI=reference.mmi scripts/acceptance/illumina_gcquality.sh hg38.primary.fa
+```
+
+Needs minimap2 (`MMI`: its `-x sr` index of the reference, built if
+missing). Measures how the low calls of the reads of `RUNS` (the profiles'
+three runs and the three never-fitted ones; the first 200,000 pairs of
+each, streamed from ENA) depend on each read's true GC: the pairs are
+aligned, and each read of a proper pair (both mates MAPQ 30 or more,
+insert at least the read length) takes its true bases from the reference
+over its span of the fragment, so that the G calls of failing reads and
+the adapter of short inserts do not raise its GC. `illumina_stats.py
+gcquality` writes, per set:
+- `gcquality_bins.tsv`: by mate, run status (a run of A or T of 8 or more
+  in the true bases) and GC bin, the reads, their mean calls below the top
+  value and of each lower bin, and the share with 10 or more below the
+  top;
+- `gcquality_share.tsv`: every read without a run in its called bases, by
+  mate and the GC bin of its called bases (unaligned ones too): the GC
+  distribution the class weights are raked over;
+- `gcquality_lowcounts.tsv`, `gcquality_summary.tsv`: every read by its
+  calls below the top value, and the pairs, the pairs used, each mate's
+  mean quality and the mates' correlation of calls below Q30.
+
+The statistic is the curve of the run-free reads' mean calls below the top
+value by GC bin, relative to GC 0.40 to 0.45: aligned real reads are
+better than generated ones at every GC (their poor artefacts do not
+align), so only the curve's shape is compared. Reads generated without the
+effect (`illumina.gc_quality none`, `nobias-PROFILE`) give the model's
+curve without it. `fit_gcquality.py fit` fits each profile
+(`illumina.GCQuality`: per GC bin, the homopolymer effect's run-free class
+weights tilted toward the poorer classes and raked to them over the reads'
+GC) and writes `internal/genomics/illumina/profile_gcquality.go`. Then:
+- **Refine** (`REFINE` rounds, default 3): reads generated with the fit
+  (`generated-PROFILE`) are measured, and `fit_gcquality.py refine`
+  corrects each bin's tilt by the gap to the run's curve, with the secant
+  of the last two measurements.
+- **Closed loop:** `fit_gcquality.py compare` writes
+  `gcquality_compare.tsv` (the curves of the runs, of reads generated with
+  and without the effect, and of the never-fitted runs) and
+  `gcquality_reads_compare.tsv` (mean Q, low calls per read and the mates'
+  coupling).
+- **Classifiers:** `run_e2e_tests` without and with the effect for each
+  profile against its run(s), and `novaseq6000-pooled` against the
+  never-fitted runs (`classifier_gcquality.tsv`, `classifiers/`).
+
+`TestCalibration_GCQualityIsTheFit`, `TestCalibration_GCQualityClosedLoop`
+and `TestCalibration_GCQualityReads` check the profiles against these
+tables. A run takes about 25 minutes on 14 cores once the reads are
+downloaded and the index is built.
+
+| Run-free reads, low calls relative to GC 0.40–0.45 | GC 0.15–0.20 | GC 0.70–0.75 | GC 0.75 or more |
+|---|---|---|---|
+| DRR394916, read 1 / read 2 | 1.15 / 1.12 | 1.51 / 1.24 | 2.28 / 1.59 |
+| DRR276626 | 1.16 / 1.20 | 1.65 / 1.57 | 2.52 / 2.04 |
+| ERR15600747 | 1.18 / 1.14 | 1.05 / 1.02 | 1.29 / 1.08 |
+| Generated with `novaseq6000-pooled`, without the effect | 1.08 / 0.93 | 0.91 / 0.93 | 0.87 / 0.87 |
+| Generated with `novaseq6000-pooled` | 1.18 / 1.17 | 1.40 / 1.27 | 2.05 / 1.66 |
+| DRR260182 (never fitted) | 1.16 / 1.18 | 1.10 / 1.10 | 1.43 / 1.09 |
+| SRR30646135 (never fitted) | 1.05 / 0.93 | 1.38 / 1.18 | 1.83 / 1.29 |
+| ERR12737258 (never fitted) | 0.96 / 0.96 | 1.47 / 1.23 | 1.94 / 1.50 |
+
+| Mean distance of the curve, read 1 / read 2 | Without | With |
+|---|---|---|
+| novaseq6000-pooled from its runs' mean | 0.180 / 0.137 | 0.006 / 0.015 |
+| novaseq6000-drr394916 from DRR394916 | 0.226 / 0.114 | 0.004 / 0.013 |
+| novaseq6000-drr276626 from DRR276626 | 0.290 / 0.256 | 0.010 / 0.031 |
+| novaseq6000-err15600747 from ERR15600747 | 0.073 / 0.047 | 0.009 / 0.006 |
+| novaseq6000-pooled from DRR260182 (never fitted) | 0.098 / 0.076 | 0.119 / 0.090 |
+| novaseq6000-pooled from SRR30646135 (never fitted) | 0.150 / 0.110 | 0.047 / 0.095 |
+| novaseq6000-pooled from ERR12737258 (never fitted) | 0.185 / 0.109 | 0.055 / 0.053 |
+
+| Pair classifier | Without | With |
+|---|---|---|
+| novaseq6000-drr394916 on DRR394916 | 0.543 | 0.544 |
+| novaseq6000-drr276626 on DRR276626 | 0.528 | 0.529 |
+| novaseq6000-err15600747 on ERR15600747 | 0.551 | 0.551 |
+| novaseq6000-pooled on DRR260182 (never fitted) | 0.587 | 0.585 |
+| novaseq6000-pooled on SRR30646135 (never fitted) | 0.643 | 0.642 |
+| novaseq6000-pooled on ERR12737258 (never fitted) | 0.599 | 0.598 |
+| novaseq6000-pooled on its three runs | 0.595–0.685 | 0.596–0.685 |
+
+Every classifier changes by −0.0022 to +0.0032, within its noise; mean Q
+moves by 0.015 or less and the mates' correlation by 0.005 or less. The
+pooled curve is the mean of its runs', so DRR260182, whose GC-rich reads
+are poorer by less, is 0.02 further from it with the effect (see
+`docs/SCIENTIFIC_VALIDATION.md`).

@@ -1,0 +1,80 @@
+profile	kind	set	mate	statistic	key	value
+novaseq6000-pooled	real	DRR394916	1	mean_q		35.2864
+novaseq6000-pooled	real	DRR394916	1	lowcount_cdf		0.0745717
+novaseq6000-pooled	real	DRR394916	2	mean_q		34.5968
+novaseq6000-pooled	real	DRR394916	2	lowcount_cdf		0.165835
+novaseq6000-pooled	real	DRR394916	pair	mate_corr	Q30_all	0.50921
+novaseq6000-pooled	real	DRR276626	1	mean_q		36.2224
+novaseq6000-pooled	real	DRR276626	1	lowcount_cdf		0.291257
+novaseq6000-pooled	real	DRR276626	2	mean_q		36.0762
+novaseq6000-pooled	real	DRR276626	2	lowcount_cdf		0.297453
+novaseq6000-pooled	real	DRR276626	pair	mate_corr	Q30_all	0.368832
+novaseq6000-pooled	real	ERR15600747	1	mean_q		34.5691
+novaseq6000-pooled	real	ERR15600747	1	lowcount_cdf		0.243458
+novaseq6000-pooled	real	ERR15600747	2	mean_q		34.3066
+novaseq6000-pooled	real	ERR15600747	2	lowcount_cdf		0.135467
+novaseq6000-pooled	real	ERR15600747	pair	mate_corr	Q30_all	0.582895
+novaseq6000-pooled	none	nobias-novaseq6000-pooled	1	mean_q		35.3483
+novaseq6000-pooled	none	nobias-novaseq6000-pooled	1	lowcount_cdf		0.0101383
+novaseq6000-pooled	none	nobias-novaseq6000-pooled	2	mean_q		34.9871
+novaseq6000-pooled	none	nobias-novaseq6000-pooled	2	lowcount_cdf		0.0141467
+novaseq6000-pooled	none	nobias-novaseq6000-pooled	pair	mate_corr	Q30_all	0.551591
+novaseq6000-pooled	profile	generated-novaseq6000-pooled	1	mean_q		35.3468
+novaseq6000-pooled	profile	generated-novaseq6000-pooled	1	lowcount_cdf		0.009805
+novaseq6000-pooled	profile	generated-novaseq6000-pooled	2	mean_q		34.9779
+novaseq6000-pooled	profile	generated-novaseq6000-pooled	2	lowcount_cdf		0.0152317
+novaseq6000-pooled	profile	generated-novaseq6000-pooled	pair	mate_corr	Q30_all	0.552227
+novaseq6000-drr394916	real	DRR394916	1	mean_q		35.2864
+novaseq6000-drr394916	real	DRR394916	1	lowcount_cdf		0
+novaseq6000-drr394916	real	DRR394916	2	mean_q		34.5968
+novaseq6000-drr394916	real	DRR394916	2	lowcount_cdf		0
+novaseq6000-drr394916	real	DRR394916	pair	mate_corr	Q30_all	0.50921
+novaseq6000-drr394916	none	nobias-novaseq6000-drr394916	1	mean_q		35.2757
+novaseq6000-drr394916	none	nobias-novaseq6000-drr394916	1	lowcount_cdf		0.011185
+novaseq6000-drr394916	none	nobias-novaseq6000-drr394916	2	mean_q		34.5801
+novaseq6000-drr394916	none	nobias-novaseq6000-drr394916	2	lowcount_cdf		0.01453
+novaseq6000-drr394916	none	nobias-novaseq6000-drr394916	pair	mate_corr	Q30_all	0.488639
+novaseq6000-drr394916	profile	generated-novaseq6000-drr394916	1	mean_q		35.2717
+novaseq6000-drr394916	profile	generated-novaseq6000-drr394916	1	lowcount_cdf		0.010725
+novaseq6000-drr394916	profile	generated-novaseq6000-drr394916	2	mean_q		34.5915
+novaseq6000-drr394916	profile	generated-novaseq6000-drr394916	2	lowcount_cdf		0.01372
+novaseq6000-drr394916	profile	generated-novaseq6000-drr394916	pair	mate_corr	Q30_all	0.4871
+novaseq6000-drr276626	real	DRR276626	1	mean_q		36.2224
+novaseq6000-drr276626	real	DRR276626	1	lowcount_cdf		0
+novaseq6000-drr276626	real	DRR276626	2	mean_q		36.0762
+novaseq6000-drr276626	real	DRR276626	2	lowcount_cdf		0
+novaseq6000-drr276626	real	DRR276626	pair	mate_corr	Q30_all	0.368832
+novaseq6000-drr276626	none	nobias-novaseq6000-drr276626	1	mean_q		36.2093
+novaseq6000-drr276626	none	nobias-novaseq6000-drr276626	1	lowcount_cdf		0.011065
+novaseq6000-drr276626	none	nobias-novaseq6000-drr276626	2	mean_q		36.0567
+novaseq6000-drr276626	none	nobias-novaseq6000-drr276626	2	lowcount_cdf		0.014775
+novaseq6000-drr276626	none	nobias-novaseq6000-drr276626	pair	mate_corr	Q30_all	0.378512
+novaseq6000-drr276626	profile	generated-novaseq6000-drr276626	1	mean_q		36.2072
+novaseq6000-drr276626	profile	generated-novaseq6000-drr276626	1	lowcount_cdf		0.009495
+novaseq6000-drr276626	profile	generated-novaseq6000-drr276626	2	mean_q		36.0601
+novaseq6000-drr276626	profile	generated-novaseq6000-drr276626	2	lowcount_cdf		0.01362
+novaseq6000-drr276626	profile	generated-novaseq6000-drr276626	pair	mate_corr	Q30_all	0.383129
+novaseq6000-err15600747	real	ERR15600747	1	mean_q		34.5691
+novaseq6000-err15600747	real	ERR15600747	1	lowcount_cdf		0
+novaseq6000-err15600747	real	ERR15600747	2	mean_q		34.3066
+novaseq6000-err15600747	real	ERR15600747	2	lowcount_cdf		0
+novaseq6000-err15600747	real	ERR15600747	pair	mate_corr	Q30_all	0.582895
+novaseq6000-err15600747	none	nobias-novaseq6000-err15600747	1	mean_q		34.5501
+novaseq6000-err15600747	none	nobias-novaseq6000-err15600747	1	lowcount_cdf		0.012285
+novaseq6000-err15600747	none	nobias-novaseq6000-err15600747	2	mean_q		34.2796
+novaseq6000-err15600747	none	nobias-novaseq6000-err15600747	2	lowcount_cdf		0.019455
+novaseq6000-err15600747	none	nobias-novaseq6000-err15600747	pair	mate_corr	Q30_all	0.568133
+novaseq6000-err15600747	profile	generated-novaseq6000-err15600747	1	mean_q		34.5478
+novaseq6000-err15600747	profile	generated-novaseq6000-err15600747	1	lowcount_cdf		0.012545
+novaseq6000-err15600747	profile	generated-novaseq6000-err15600747	2	mean_q		34.2697
+novaseq6000-err15600747	profile	generated-novaseq6000-err15600747	2	lowcount_cdf		0.019125
+novaseq6000-err15600747	profile	generated-novaseq6000-err15600747	pair	mate_corr	Q30_all	0.565147
+	heldout	DRR260182	1	mean_q		35.5772
+	heldout	DRR260182	2	mean_q		35.2379
+	heldout	DRR260182	pair	mate_corr	Q30_all	0.622595
+	heldout	SRR30646135	1	mean_q		35.3836
+	heldout	SRR30646135	2	mean_q		34.5629
+	heldout	SRR30646135	pair	mate_corr	Q30_all	0.592602
+	heldout	ERR12737258	1	mean_q		35.6386
+	heldout	ERR12737258	2	mean_q		35.1793
+	heldout	ERR12737258	pair	mate_corr	Q30_all	0.599615
