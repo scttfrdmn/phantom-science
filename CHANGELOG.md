@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-06
+
 ### Added
 - Where reads come from, measured (#36): `scripts/acceptance/illumina_sources.sh` (`illumina_stats.py sources`, `fit_sources.py`) compares six NovaSeq runs with reads generated from GRCh38's primary chromosomes and from T2T-CHM13v2.0, all aligned to GRCh38. Satellite (HSat2/HSat3) reads are 0.86–1.56 % of the runs', 0.05 % from GRCh38 and 2.4 % from CHM13; mitochondrial reads 0.02–0.35 % against 0.0015 % or less; chrX's depth relative to the autosomes is 0.48–0.50 in the four runs with a Y, where a generated sample has X and Y at the autosomes' depth. Every classifier moves by −0.0052 to +0.0054 between the two references, within its noise, so the choice of reference does not separate generated reads from real ones. The README says which reference to use; `TestCalibration_Sources` checks these statements against the tables.
 
@@ -734,7 +736,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Basic FASTQ file generation with a flag-based command-line interface and sequencer configuration files.
 
-[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/phantom-science/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/scttfrdmn/phantom-science/compare/v0.14.0...v0.15.0
