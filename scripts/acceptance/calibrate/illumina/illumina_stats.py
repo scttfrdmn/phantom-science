@@ -167,9 +167,22 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       each mate's mean quality and the correlation of the mates' calls
       below Q30, over every pair.
 
+  sources OUTDIR CHRM.fa < SAM
+      Where the reads come from (#36 item 5): the reads of a minimap2 -ax
+      sr SAM stream (primary records, unmapped ones too) in sequencing
+      orientation. sources_reads.tsv: per mate, the reads, those that are
+      satellite (a share of SRC_SAT_SHARE or more of their 5-mers are
+      HSat2/HSat3 (GAATG)n rotations, either strand), telomeric
+      ((TTAGGG)4 or (CCCTAA)4) and mitochondrial (SRC_MT_HITS or more of
+      their 25-mers at every SRC_MT_STEP bases are CHRM.fa's, either
+      strand); sources_chroms.tsv: the reads aligned with MAPQ MIN_MAPQ
+      or more per contig; sources_kmers.tsv: per mate, each 4-mer's count
+      over the reads that are not satellite.
+
 All output is tab-separated with a header line.
 """
 
+import collections
 import itertools
 import math
 import mmap
@@ -2458,6 +2471,53 @@ def readthrough_stats(outdir, paths):
     ])
 
 
+SRC_SAT = frozenset(("GAATG", "AATGG", "ATGGA", "TGGAA", "GGAAT", "CATTC", "CCATT", "TCCAT", "TTCCA", "ATTCC"))
+SRC_SAT_SHARE = 0.25
+SRC_TEL = re.compile(r"(?:TTAGGG){4}|(?:CCCTAA){4}")
+SRC_MT_K, SRC_MT_STEP, SRC_MT_HITS = 25, 10, 3
+SRC_KMERS = ["".join(p) for p in itertools.product("ACGT", repeat=4)]
+
+
+def sources_stats(outdir, chrm_path, stream):
+    with open(chrm_path, encoding="ascii") as f:
+        mt = "".join(line.strip() for line in f if not line.startswith(">")).upper()
+    k = SRC_MT_K
+    mt_kmers = set()
+    for seq in (mt, mt.translate(GQ_COMP)[::-1]):
+        circ = seq + seq[:k - 1]  # the genome is circular
+        mt_kmers.update(circ[i:i + k] for i in range(len(seq)))
+    reads = {1: [0, 0, 0, 0], 2: [0, 0, 0, 0]}  # reads, satellite, telomeric, mitochondrial
+    kmers = {1: collections.Counter(), 2: collections.Counter()}
+    chroms = collections.Counter()
+    for line in stream:
+        if line.startswith("@"):
+            continue
+        f = line.split("\t", 10)
+        flag = int(f[1])
+        if flag & 0x900:
+            continue
+        mate = 2 if flag & 0x80 else 1
+        s = f[9]
+        if flag & 0x10:
+            s = s.translate(GQ_COMP)[::-1]
+        if not flag & 0x4 and int(f[4]) >= MIN_MAPQ:
+            chroms[f[2]] += 1
+        v = reads[mate]
+        v[0] += 1
+        n5 = len(s) - 4
+        sat = n5 > 0 and sum(1 for i in range(n5) if s[i:i + 5] in SRC_SAT) >= SRC_SAT_SHARE * n5
+        v[1] += sat
+        v[2] += SRC_TEL.search(s) is not None
+        v[3] += sum(1 for i in range(0, len(s) - k + 1, SRC_MT_STEP) if s[i:i + k] in mt_kmers) >= SRC_MT_HITS
+        if not sat:
+            kmers[mate].update(s[i:i + 4] for i in range(len(s) - 3))
+    write_tsv(os.path.join(outdir, "sources_reads.tsv"), ["mate", "reads", "satellite", "telomeric", "mitochondrial"],
+              [[m] + v for m, v in sorted(reads.items())])
+    write_tsv(os.path.join(outdir, "sources_chroms.tsv"), ["contig", "reads"], sorted(chroms.items()))
+    write_tsv(os.path.join(outdir, "sources_kmers.tsv"), ["mate", "kmer", "count"],
+              [[m, km, kmers[m][km]] for m in (1, 2) for km in SRC_KMERS])
+
+
 def main(argv):
     if len(argv) < 3:
         raise SystemExit(__doc__)
@@ -2483,6 +2543,8 @@ def main(argv):
         homopolymer_stats(outdir, argv[3:5], argv[5], len(argv) == 7)
     elif cmd == "gcquality" and len(argv) == 5:
         gcquality_stats(outdir, argv[3], argv[4], sys.stdin)
+    elif cmd == "sources" and len(argv) == 4:
+        sources_stats(outdir, argv[3], sys.stdin)
     elif cmd == "structure" and len(argv) in (5, 6):
         structure_stats(outdir, argv[3:5], *argv[5:])
     else:

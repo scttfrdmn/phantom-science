@@ -19,6 +19,7 @@ is missing.
 | `illumina_channels.sh` | Channel strengths: how unevenly each read's low calls fall on its bases and how alike the mates are, against reads generated without the effect; each profile's fit and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-04: results in `calibrate/illumina/results/channels/` (see below) |
 | `illumina_homopolymer.sh` | Homopolymer effect: the low calls before, inside and after runs of A or T against reads without one, by run length and distance; each profile's fit (additions, strengths, stickiness, the read classes of reads with and without a run, the mates' joint weights) and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-05: results in `calibrate/illumina/results/homopolymer/` (see below) |
 | `illumina_gcquality.sh` | GC quality: the low calls of reads without a run of A or T by their true GC (aligned with minimap2) against reads generated without the effect; each profile's fit of GC-dependent class weights and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-06: results in `calibrate/illumina/results/gcquality/` (see below) |
+| `illumina_sources.sh` | Where reads come from: satellite (HSat2/HSat3), telomeric and mitochondrial reads, the depth of chrX and chrY and the 4-mers of the other reads in six runs, against reads generated from GRCh38's primary chromosomes and from T2T-CHM13v2.0; and the classifiers from each reference | #36 | Run 2026-12-06: results in `calibrate/illumina/results/sources/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -780,3 +781,52 @@ moves by 0.015 or less and the mates' correlation by 0.005 or less. The
 pooled curve is the mean of its runs', so DRR260182, whose GC-rich reads
 are poorer by less, is 0.02 further from it with the effect (see
 `docs/SCIENTIFIC_VALIDATION.md`).
+
+## illumina_sources.sh (#36)
+
+```sh
+MMI=reference.mmi scripts/acceptance/illumina_sources.sh hg38.primary.fa chm13v2.0.fa
+```
+
+Needs minimap2 and T2T-CHM13v2.0 (uncompressed; its chrM is the
+mitochondrial genome reads are matched against). The first 200,000 pairs
+of each of the six runs, and 200,000 pairs generated with
+`novaseq6000-pooled` from each reference, are aligned to GRCh38 and
+measured by `illumina_stats.py sources`: per set,
+- `sources_reads.tsv`: by mate, the reads, the satellite reads (a quarter
+  or more of the 5-mers HSat2/HSat3 units, (GAATG)n and its rotations on
+  either strand), the telomeric ones (four TTAGGG in a row) and the
+  mitochondrial ones (3 or more of the read's 25-mers, every 10th, in
+  chrM);
+- `sources_chroms.tsv`: the reads aligned to each contig at MAPQ 30 or
+  more;
+- `sources_kmers.tsv`: the 4-mers of the reads that are not satellite.
+
+`fit_sources.py compare` writes `sources_compare.tsv` (the shares, chrX's
+and chrY's depth relative to the autosomes over reads generated from
+GRCh38, which sample every contig by its length so that mappability
+cancels, and each set's 4-mer distance from each generated set's) and
+`sources_kmers.tsv` (each 4-mer's frequency in the runs and in each
+generated set). `run_e2e_tests` of `novaseq6000-pooled` from each
+reference against each run gives `classifier_sources.tsv`.
+`TestCalibration_Sources` checks the statements below against these
+tables. A run takes about 25 minutes once the reads are downloaded and the
+index is built.
+
+| Set | Satellite reads, read 1 | Mitochondrial | chrX depth | chrY depth |
+|---|---|---|---|---|
+| DRR276626 | 1.11 % | 0.30 % | 0.49 | 0.75 |
+| DRR394916 | 1.45 % | 0.12 % | 0.50 | 0.56 |
+| ERR15600747 | 0.91 % | 0.10 % | 0.49 | 0.55 |
+| DRR260182 | 1.56 % | 0.17 % | 0.63 | 0.08 |
+| SRR30646135 | 1.03 % | 0.35 % | 1.19 | 0.06 |
+| ERR12737258 | 1.51 % | 0.02 % | 0.48 | 0.53 |
+| Generated from GRCh38 primary | 0.05 % | 0.001 % | 1 | 1 |
+| Generated from CHM13 | 2.45 % | 0.0015 % | 1.01 | 1.09 |
+
+The 4-mers of the runs' other reads are 0.010 (read 1) and 0.014 (read 2)
+from those of reads from GRCh38, and 0.011 and 0.014 from CHM13's.
+Every classifier moves by −0.0052 to +0.0054 between the references,
+within its noise: the reference does not separate generated reads from
+real ones, and neither gives a real sample's composition (satellite copy
+number, mitochondria, one X with a Y; see `docs/SCIENTIFIC_VALIDATION.md`).

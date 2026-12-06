@@ -304,6 +304,13 @@ works; prefer the subcommands.
   equal to the model's. The manifest records the FASTA by name, size and
   sha256; `verify --reference genome.fa` regenerates such runs (also with
   `--region` and `--variants`) and refuses a FASTA whose sha256 differs.
+  Which reference: against six real NovaSeq runs, satellite (HSat2/HSat3)
+  reads are 0.05 % of reads from GRCh38's primary chromosomes, 2.4 % from
+  T2T-CHM13v2.0 and 0.86–1.56 % in the runs; neither reference gives the
+  runs' 0.02–0.35 % mitochondrial reads, and every contig is sampled at
+  the autosomes' depth, so a sample has two copies of X and of Y. The
+  classifiers do not move between the two references (#36; see
+  [docs/SCIENTIFIC_VALIDATION.md](docs/SCIENTIFIC_VALIDATION.md)).
 - **HMM model:** `--hmm-model-path model.hmm.json`, or
   `--population CEU --model-dir models/` to load `models/CEU.hmm.json`. If a
   configured model is missing or cannot be loaded, `generate` fails before

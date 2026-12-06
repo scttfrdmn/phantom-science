@@ -1,0 +1,9 @@
+key	value
+date	2026-12-06T20:53:12Z
+git	fdda235ee0a757d04b28c0bd97ad6b7eea51b82b+dirty
+go	go1.27.4
+minimap2	2.31-r1302
+reference	hg38.primary.fa (24 contigs)
+chm13	chm13v2.0.fa (25 contigs, sha256 15a4ba1246f6021a89699bf5083da7f2bad3f79c86acd7bc1eb0ca3a13164e85)
+pairs	200000
+seed	1

@@ -257,6 +257,38 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
 - **Reads sampled from hg38** are close to real by 4-mer content (0.518).
   What remains: satellite-type 4-mers (GGAA, ATTC, TGGA) and CpG 4-mers are
   more frequent in real reads, and so is poly-G in read 2.
+- **Where the reads come from (#36).** The runs' 200,000 pairs each were
+  aligned to GRCh38 against pairs generated (`novaseq6000-pooled`) from
+  GRCh38's primary chromosomes and from T2T-CHM13v2.0
+  (`scripts/acceptance/illumina_sources.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/sources/`):
+  - Satellites. Reads of which a quarter or more of the 5-mers are HSat2
+    or HSat3 repeat units ((GAATG)n and rotations, either strand) are
+    0.86–1.56 % of the runs' reads, 0.05 % of reads from GRCh38 (which
+    holds few of the arrays) and 2.4 % from CHM13 (which holds all of
+    them, in one genome's copy numbers). Satellite copy number varies
+    between people, and all six runs are below CHM13's.
+  - Mitochondria. 0.02–0.35 % of the runs' reads align to chrM. Generated
+    reads, which sample every contig by its length, have 0.0015 % or less:
+    neither reference has the mitochondrial genome's hundreds of copies
+    per cell.
+  - Sex chromosomes. Relative to the autosomes and over reads generated
+    from GRCh38 (so that mappability cancels), chrX has depth 0.48–0.50 in
+    the four runs with a Y (chrY 0.53–0.75), 1.19 in SRR30646135 (chrY
+    0.06, female) and 0.63 in DRR260182 (chrY 0.08). A generated sample has
+    X and Y at the autosomes' depth, two copies of each.
+  - Effect. The runs' 4-mer frequencies, in reads that are not satellite,
+    are 0.010 (read 1) and 0.014 (read 2) from reads generated from GRCh38
+    and 0.011 and 0.014 from CHM13 (total variation distance; the two
+    references' reads are 0.0065 apart). TCGA, ATCG, CGAA and TTCG are
+    1.11–1.26 times as frequent in real reads as in GRCh38's and 0.92–1.00
+    times as in CHM13's, so their excess is satellite; CGCG's (1.28 times
+    GRCh38's, 1.16 times CHM13's) is not. GGGG is 1.4 (read 1) and 2.0
+    (read 2) times as frequent as in either: poly-G. Every
+    classifier moves by −0.0052 to +0.0054 between the references, within
+    its noise, so the reference does not separate generated reads from
+    real ones; the sample's composition (satellite copy number,
+    mitochondria, sex chromosomes) is a model of its own.
 - **Library GC bias (#36).** Measured per fragment, on the reference
   bases between the outer ends of each proper pair (MAPQ ≥ 30), against
   reads generated without the bias at the run's insert sizes and aligned
