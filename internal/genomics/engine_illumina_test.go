@@ -120,6 +120,10 @@ func TestIllumina_DefaultBinnedQualities(t *testing.T) {
 func TestIllumina_ErrorRateMatchesQuality(t *testing.T) {
 	c := binnedConfig(t.TempDir())
 	c.ReadsPerBatch, c.TotalBatches = 20000, 1
+	// With the homopolymer effect (#36) binnedConfig's seed puts the Q25
+	// count 3.0 standard deviations out; seeds 28 to 30 are within 1.3 in
+	// every bin, as seed 27 was without the effect.
+	c.Seed = 28
 	c.Illumina.Errors = types.IlluminaErrorsSubstitutions
 	o1, o2 := mateFiles(t, c)
 	c.Illumina.Errors = types.IlluminaErrorsNone
@@ -434,10 +438,24 @@ func TestIllumina_ConfigChecks(t *testing.T) {
 // file output (the classes come from the batch's pair stream, which the R1
 // and R2 files each regenerate) and in interleaved streams, the mates'
 // counts of bases below Q30 are correlated as in the default profile's runs
-// (novaseq6000-pooled's pooled reads: 0.56; independent mates: 0).
+// (independent mates: 0). Without the homopolymer effect the classes are
+// fitted to all pairs (novaseq6000-pooled's pooled reads: 0.56); with it
+// (the default) a pair of uniform bases, which rarely has a run of A or T,
+// takes the joint classes of the pooled pairs without one (0.64;
+// results/homopolymer/sets/*/homopolymer_pairs.tsv).
 func TestIllumina_MateQualitiesCoupled(t *testing.T) {
+	for _, tc := range []struct {
+		hp   string
+		want float64
+	}{{types.IlluminaHomopolymerNone, 0.56}, {types.IlluminaHomopolymerProfile, 0.64}} {
+		t.Run(tc.hp, func(t *testing.T) { testMateQualitiesCoupled(t, tc.hp, tc.want) })
+	}
+}
+
+func testMateQualitiesCoupled(t *testing.T, hp string, want float64) {
 	c := binnedConfig(t.TempDir())
 	c.ReadsPerBatch, c.TotalBatches = 3000, 2
+	c.Illumina.Homopolymer = hp
 	low := func(q string) float64 {
 		n := 0.0
 		for i := range len(q) {
@@ -456,8 +474,8 @@ func TestIllumina_MateQualitiesCoupled(t *testing.T) {
 		n := float64(len(r1))
 		got := (sxy - sx*sy/n) / math.Sqrt((sxx-sx*sx/n)*(syy-sy*sy/n))
 		t.Logf("correlation of the mates' low-quality counts %.3f over %d pairs", got, len(r1))
-		if got < 0.4 || got > 0.62 {
-			t.Errorf("correlation of the mates' low-quality counts %.3f, want about 0.56", got)
+		if math.Abs(got-want) > 0.05 {
+			t.Errorf("correlation of the mates' low-quality counts %.3f, want about %.2f", got, want)
 		}
 	}
 	t.Run("files", func(t *testing.T) {

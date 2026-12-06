@@ -113,13 +113,18 @@ func TestIllumina_ProfileSelection(t *testing.T) {
 // of at least the read length follow Profile.InsertSize, and only the
 // read-through makes shorter ones, none with insert_size set. The GC bias
 // is off: the sampler records every fragment drawn, and the bias redraws
-// some.
+// some. So is the homopolymer effect: it takes its expected loss from
+// every read, which keeps the run's level for reads of human composition,
+// not for uniform bases with fewer runs of A or T (0.1 to 0.14 higher
+// mean Q with it; illumina.TestCalibration_HomopolymerReads measures it
+// on reads from GRCh38).
 func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 	for _, p := range illumina.Profiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			c := binnedConfig(t.TempDir())
 			c.ReadLength, c.ReadsPerBatch = p.Run.ReadLength, 4000
-			c.Illumina = types.IlluminaSpec{Profile: p.Name, Errors: types.IlluminaErrorsNone, GCBias: types.IlluminaGCBiasNone}
+			c.Illumina = types.IlluminaSpec{Profile: p.Name, Errors: types.IlluminaErrorsNone, GCBias: types.IlluminaGCBiasNone,
+				Homopolymer: types.IlluminaHomopolymerNone}
 			e := NewEngine(c)
 			defer e.Close()
 			s := &recordingSampler{}

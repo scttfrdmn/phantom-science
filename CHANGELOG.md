@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Binned Illumina qualities fall after runs of A or T (#36): `illumina.homopolymer` (`--illumina-homopolymer profile|none`). After a run of 8 or more A or T, a read's cycles get more of the lower bins, by the run's length and the distance from it, and stay poorer to the read's end; reads differ in how much they lose, and reads with a run are poorer as a whole. This is on by default for every profile, so default output changes; `homopolymer: none` gives the model without it, byte-identical to before (the v0.17.0 parameter and output pins pass on it).
+  - Method: `scripts/acceptance/illumina_homopolymer.sh`, `illumina_stats.py homopolymer` and `fit_homopolymer.py`. Each cycle near a run is compared with the same cycle of reads without one, by run length, offset and lower bin; the difference is added to the cycle's probabilities (`HomopolymerEffect.Add`), times a per-read gamma strength (`Strength`), with refitted stickiness (`Stick`), and the expected addition at human run rates is taken from the per-cycle fractions. Reads without a run take classes refitted to the runs' reads without one; reads with one take class weights fitted to their cycles more than 20 before the run (`RunWeight`). The mates' joint class weights are fitted to pairs without a run, and for pairs with one a mate with a run takes its own class with probability 0.16–0.32 (`PairParams.HomopolymerJoint`). Fitted by indirect inference against reads generated without the effect and refined in three generate-and-measure rounds.
+  - Measured (pooled runs, 11–20 cycles after the run): P(Q11) is 0.41 (read 1) and 0.46 (read 2) higher after a run of 20 or more, and 0.08 and 0.11 after a run of 12 or 13; generated reads add 0.41 and 0.46, and 0.07 and 0.11 (−0.01 to 0.00 without the effect).
+  - Closed loop: against the three never-fitted runs, `novaseq6000-pooled`'s additions are 0.007–0.011 from theirs on average over length, offset and bin, against 0.08 without the effect. Mean Q stays within 0.03 of the runs'. Over pairs without a run the mates correlate within 0.016 of the runs (pooled 0.645 against 0.641; 0.566 without the effect).
+  - Classifiers: with the effect every classifier moves by −0.0055 to +0.0044, within its noise.
+  - Costs and limits: read 2's cycles 81 or more after a run of 8 or 9 get about twice the run's loss. Runs of 30 or more are 3.7 times as common in real reads as in reads from GRCh38 (poor reads seem to make them), and runs of C or G are left out. Reads of other composition than human, such as uniform bases, have fewer runs and are better than the profile's. Generation takes about 12 % more CPU.
+
 ## [0.17.0] - 2026-12-05
 
 ### Added

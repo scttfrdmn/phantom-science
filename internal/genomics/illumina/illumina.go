@@ -131,6 +131,34 @@
 //     Generated reads have 4.7–6.7 and 0.133
 //     (scripts/acceptance/illumina_channels.sh,
 //     results/channels/channel_compare.tsv).
+//   - Quality falls after a run of A or T (HomopolymerEffect, #36). In
+//     the pooled runs P(Q11) is 0.41 (read 1) and 0.46 (read 2) higher
+//     11–20 cycles after a run of 20 or more than at the same cycles of
+//     reads without one, 0.08 and 0.11 after one of 12 or 13, and it
+//     stays high to the read's end; the cycles just before a run and
+//     inside it rise less. The rise is nearly the same in runs whose own
+//     rates differ 4.5 times, so it is added to the cycle's probabilities.
+//     Reads differ in how much they lose (Strength: gamma strengths of
+//     variance 2–22 after runs of 8 or 9, 0.04–0.13 after 20 or more),
+//     and the effect changes the lower bins' stickiness (Stick). The read
+//     classes were fitted to all reads, whose spread already includes that
+//     loss, so reads with the effect take classes refitted to the reads
+//     without a run (Weight, Mult), and the mates' joint class weights are
+//     fitted to the pairs without one (PairParams.HomopolymerJoint):
+//     without the effect those pairs' mates correlate 0.57 in reads
+//     generated with the pooled profile, against 0.64 in its runs. Reads
+//     with a run are also poorer as a whole, far from it (RunWeight), and
+//     that loss is the read's, not its mate's: a mate with a run takes,
+//     with probability 0.16–0.32, its class apart from its mate's. All of
+//     it is fitted to each profile's run(s) by indirect inference against
+//     reads generated from GRCh38 without the effect, then refined three
+//     times against reads generated with it
+//     (scripts/acceptance/illumina_homopolymer.sh). Generated reads add
+//     what the runs add after a run (0.41 and 0.46; 0.07 and 0.11) and
+//     those of the three never-fitted runs are 0.007–0.011 from it on
+//     average (0.08 without); mean Q stays within 0.03 of the runs', and
+//     the mates correlate within 0.016 of the runs over pairs without a
+//     run.
 //
 // The context factors were measured on called bases; the engine applies
 // them to the true bases of the fragment and then draws substitutions from
@@ -203,17 +231,24 @@
 // the offsets of a mate's classes are shifted together until its overall
 // low-call rates per base are the run's (fit_channel.py). The context
 // factors do not change with cycle (some do in the real reads: after GG on
-// read 2 the excess of Q11 is largest in the first 30 cycles). A read's
-// class does not depend on its sequence, but real reads that are GC-rich
-// (above about 0.65), GC-poor (below 0.2) or have a long homopolymer (12
-// or more) are poorer, as are artefacts such as read 2 poly-G
-// (results/class_reads.tsv); so P(Q11) by context follows the measured one
-// less closely than P(Q25). Making the class depend on GC and homopolymer
-// length was tried: it did not measurably reduce the real-versus-generated
-// accuracy (#35) and, with reads sampled from GRCh38, which lack the artefacts,
-// raised read 2's mean Q by 0.07. No-calls are placed independently at the
-// measured rate (real no-calls come in whole-cycle events: the 11 N of
-// DRR276626's sample are all at read 1 cycle 22).
+// read 2 the excess of Q11 is largest in the first 30 cycles). Apart from
+// runs of A or T, a read's class does not depend on its sequence, but real
+// reads that are GC-rich (above about 0.65) or GC-poor (below 0.2) are
+// poorer, as are artefacts such as read 2 poly-G (results/class_reads.tsv);
+// so P(Q11) by context follows the measured one less closely than P(Q25).
+// The homopolymer effect leaves out runs of C or G: real reads are poor
+// before them already, as if poor reads made them (the G runs of failing
+// reads 2, ReadThrough and Read2Failure). Runs of 30 or more are 3.7 times
+// as common in DRR276626's reads 2 as in reads from GRCh38, and poorer;
+// poor reads seem to lengthen runs, which the model's errors do not. The
+// class weights of reads with a run are fitted to their cycles more than 20
+// before it and give read 2's cycles 81 or more after a run of 8 or 9
+// about twice the run's loss (0.025–0.034 against 0.009–0.016 in Q11). The
+// effect follows the runs of the read's true bases, so reads of another
+// composition than human (uniform bases have fewer runs) are better than
+// the profile's. No-calls are placed independently at the measured rate
+// (real no-calls come in whole-cycle events: the 11 N of DRR276626's
+// sample are all at read 1 cycle 22).
 //
 // # Insert sizes
 //
@@ -502,8 +537,12 @@ type QualityParams struct {
 	// factors (a class with a channel effect and a sequence): the
 	// stickiness refitted with the channel effects, which move low calls
 	// between a read's bases and so change how often a lower bin repeats at
-	// the next cycle (#36).
+	// the next cycle (#36). The homopolymer effect's Stick, when set,
+	// replaces both.
 	ChannelStick []float64
+	// Homopolymer is the loss of quality after runs of A or T (#36;
+	// HomopolymerEffect), nil for none.
+	Homopolymer *HomopolymerEffect
 }
 
 // lower returns the number of lower bins.
@@ -587,7 +626,19 @@ func (p QualityParams) Validate() error {
 			return fmt.Errorf("channel scales %v", p.ChannelScale)
 		}
 	}
+	if p.Homopolymer != nil {
+		if err := p.Homopolymer.validate(k, len(p.Classes)); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// WithoutHomopolymer returns p without its homopolymer effect (a copy; p
+// is not changed).
+func (p QualityParams) WithoutHomopolymer() QualityParams {
+	p.Homopolymer = nil
+	return p
 }
 
 // HasChannels reports whether a class of p has a channel effect.
@@ -640,14 +691,18 @@ func (p QualityParams) means(m []float64, c, n int, j *int) {
 	}
 }
 
-// target sets t (one entry per Bins) to class k's distribution given the
-// mean fractions m of the lower bins and their context factors f (ones for
-// none).
-func (p QualityParams) target(t []float64, k *ReadClass, m, f []float64) {
+// target sets t (one entry per Bins) to the distribution of a class of
+// multipliers mult given the mean fractions m of the lower bins, their
+// context factors f (ones for none) and the probabilities add added to
+// them (HomopolymerEffect; nil for none).
+func (p QualityParams) target(t []float64, mult, m, f, add []float64) {
 	nl := len(m)
 	s := 0.0
 	for b := range nl {
-		v := float64(float64(k.Mult[b]*m[b]) * f[b])
+		v := float64(float64(mult[b]*m[b]) * f[b])
+		if add != nil {
+			v += add[b]
+		}
 		t[1+b] = v
 		s += v
 	}
@@ -686,8 +741,25 @@ func (p QualityParams) average(seq []byte, c, n int) []float64 {
 	j := 0
 	p.means(m[:nb-2], c, n, &j)
 	e := 0
+	var add []float64
+	hc := p.hpClasses(seq)
+	var cw []float64 // the effect's class weights for seq
 	if seq != nil {
 		e = contextAt(seq, c)
+		if h := p.Homopolymer; h != nil {
+			lv, ok := h.levels(n, nb-2)
+			if !ok {
+				h.lower(m[:nb-2], c, nil)
+			} else {
+				h.lower(m[:nb-2], c, &lv)
+			}
+			if sl := h.slots(seq)[c]; sl >= 0 {
+				add = h.add(sl)
+			}
+		}
+		if hc != nil {
+			cw = hc.weights(seq)
+		}
 	}
 	t := make([]float64, nb)
 	w := 0.0
@@ -697,11 +769,15 @@ func (p QualityParams) average(seq []byte, c, n int) []float64 {
 		if seq != nil && k.Context != nil {
 			f = k.Context.at(e)
 		}
-		p.target(ct[:nb], k, m[:nb-2], f)
-		for b := range t {
-			t[b] += float64(k.Weight * ct[b])
+		kw, mult := k.Weight, k.Mult
+		if hc != nil {
+			kw, mult = cw[i], hc.Mult[i]
 		}
-		w += k.Weight
+		p.target(ct[:nb], mult, m[:nb-2], f, add)
+		for b := range t {
+			t[b] += float64(kw * ct[b])
+		}
+		w += kw
 	}
 	for b := range t {
 		t[b] /= w
@@ -710,8 +786,19 @@ func (p QualityParams) average(seq []byte, c, n int) []float64 {
 }
 
 // Target returns the distribution over Bins at 0-based cycle c of a read of
-// n cycles, averaged over the read classes.
+// n cycles, averaged over the read classes. With a homopolymer effect it
+// is the mean of reads of human composition: those with runs of A or T at
+// the effect's rates.
 func (p QualityParams) Target(c, n int) []float64 { return p.average(nil, c, n) }
+
+// hpClasses returns p's homopolymer effect when a read with bases seq
+// takes its read classes (HomopolymerEffect.Weight and Mult), else nil.
+func (p QualityParams) hpClasses(seq []byte) *HomopolymerEffect {
+	if seq != nil && p.Homopolymer != nil && p.Homopolymer.Weight != nil {
+		return p.Homopolymer
+	}
+	return nil
+}
 
 // class returns the index of the class of a uniform u.
 func (p QualityParams) class(u float64) int {
@@ -732,6 +819,14 @@ func (p QualityParams) class(u float64) int {
 // class mixture; a nil Joint leaves the mates independent.
 type PairParams struct {
 	Joint [][]float64
+	// HomopolymerJoint, when set, is Joint for mates with homopolymer
+	// effects that have their own read classes (HomopolymerEffect.Weight),
+	// by whether each mate has a run (WithHomopolymer): [0] neither, [1]
+	// read 1 only, [2] read 2 only, [3] both, a nil one taking [0]. [0] is
+	// fitted to the pairs neither mate of which has a run; the others are
+	// it raked to the mates' class weights (RunWeight for a mate with a
+	// run).
+	HomopolymerJoint [4][][]float64
 	// ChannelCorr is the correlation of the mates' channel values
 	// (ChannelEffect): one cluster's two reads see its channels alike.
 	ChannelCorr float64
@@ -770,6 +865,27 @@ func (p PairParams) Draw(r *rand.Rand, channels bool) [2]ReadDraw {
 		d[m].HasChannel = true
 	}
 	return d
+}
+
+// WithHomopolymer returns p for mates with homopolymer effects, read 1
+// with a run (HomopolymerEffect.HasRun) if run1 and read 2 if run2: with
+// HomopolymerJoint's for them as Joint when it is set (a copy; p is not
+// changed).
+func (p PairParams) WithHomopolymer(run1, run2 bool) PairParams {
+	i := 0
+	if run1 {
+		i++
+	}
+	if run2 {
+		i += 2
+	}
+	if p.HomopolymerJoint[i] == nil {
+		i = 0
+	}
+	if p.HomopolymerJoint[i] != nil {
+		p.Joint = p.HomopolymerJoint[i]
+	}
+	return p
 }
 
 // Coupled reports whether p couples the mates' classes.
@@ -819,9 +935,10 @@ func (p QualityParams) headPick(c int, u float64) int {
 
 // TargetFor returns the distribution over Bins at 0-based cycle c of the
 // read seq (sequencing orientation), averaged over the read classes, with
-// each class's factors of the cycle's context in seq, but without the
-// classes' channel effects (ReadClass.Channel), which vary from read to
-// read.
+// each class's factors of the cycle's context in seq and the homopolymer
+// effect's addition at the read's mean strength, but without the classes'
+// channel effects (ReadClass.Channel) and the effect's strengths, which
+// vary from read to read; the stickiness follows a jump in it with a lag.
 func (p QualityParams) TargetFor(seq []byte, c int) []float64 { return p.average(seq, c, len(seq)) }
 
 // Qualities returns n binned Phred scores (not ASCII) for one read without
@@ -838,7 +955,9 @@ func (p QualityParams) Qualities(r *rand.Rand, n int) []byte {
 // (ReadClass.Context) and the read's channel factors (ReadClass.Channel).
 // It draws from r one value for the read's class, two
 // detmath.NormFloat64 values for its channel factors if its class has a
-// channel effect, and one value per cycle.
+// channel effect, one value for its homopolymer strength if it has a run
+// of the homopolymer effect (HomopolymerEffect.Strength), and one value
+// per cycle.
 func (p QualityParams) QualitiesFor(r *rand.Rand, seq []byte) []byte {
 	return p.qualities(r, seq, len(seq), ReadDraw{Class: -1})
 }
@@ -866,11 +985,20 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []
 	if n == 0 {
 		return q
 	}
+	hc := p.hpClasses(seq)
 	ki := d.Class
 	if ki < 0 || ki >= len(p.Classes) {
-		ki = p.class(r.Float64())
+		if hc != nil {
+			ki = pick(hc.weights(seq[:n]), r.Float64())
+		} else {
+			ki = p.class(r.Float64())
+		}
 	}
 	k := &p.Classes[ki]
+	mult := k.Mult
+	if hc != nil {
+		mult = hc.Mult[ki]
+	}
 	var chf []float64 // the channel factors, 4·b + base
 	if seq != nil && k.Channel != nil {
 		z := d.Channel
@@ -886,7 +1014,20 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []
 	if chf != nil && p.ChannelStick != nil {
 		stick = p.ChannelStick
 	}
-	var m, t, fc [MaxBins]float64
+	var m, t, fc, ua [MaxBins]float64
+	var hs []int // the cycles' homopolymer slots
+	hi := -1     // the read's index of homopolymer strengths
+	var lv *[MaxBins]float64
+	if seq != nil && p.Homopolymer != nil {
+		if l, ok := p.Homopolymer.levels(n, nl); ok {
+			lv = &l
+		}
+		hs = p.Homopolymer.slots(seq[:n])
+		hi = p.Homopolymer.strengthIndex(r, hs)
+		if p.Homopolymer.Stick != nil {
+			stick = p.Homopolymer.Stick
+		}
+	}
 	j := 0
 	prev := 0 // the index in Bins of the previous cycle's value
 	h := len(p.Head)
@@ -911,7 +1052,21 @@ func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []
 				f = fc[:nl]
 			}
 		}
-		p.target(t[:nb], k, m[:nl], f)
+		var add []float64
+		if hs != nil {
+			p.Homopolymer.lower(m[:nl], c, lv)
+			if hs[c] >= 0 {
+				add = p.Homopolymer.add(hs[c])
+				if hi >= 0 {
+					hu := p.Homopolymer.strength(hi, hs[c])
+					for b, v := range add {
+						ua[b] = float64(v * hu)
+					}
+					add = ua[:nl]
+				}
+			}
+		}
+		p.target(t[:nb], mult, m[:nl], f, add)
 		// r.Float64 is inlined as an exact product by 2^-53; the conversion
 		// keeps it from being fused into u - rho below (internal/fmacheck).
 		u := float64(r.Float64())

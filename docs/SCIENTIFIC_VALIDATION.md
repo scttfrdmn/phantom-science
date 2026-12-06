@@ -391,6 +391,85 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
     - Read 2's P(Q25) by context follows the run a little less closely
       (r 0.77–0.91, from 0.81–0.94).
     - Generation takes about 5 % more CPU.
+- **Homopolymer effect (#36).** After a run of A or T of 8 or more, the
+  real reads' low calls rise and stay high to the read's end
+  (`scripts/acceptance/illumina_homopolymer.sh`; results in
+  `scripts/acceptance/calibrate/illumina/results/homopolymer/`):
+  - Measure: each cycle near a run is compared with the same cycle of
+    reads without a run of 8 or more, by run length (8–9, 10–11, 12–13,
+    14–15, 16–19, 20 or more), offset (20 to 1 before the read's first
+    run, inside it, 1 to 81 or more after it) and lower bin. In the pooled
+    runs, 11–20 cycles after a run of 20 or more P(Q11) is 0.41 higher
+    (read 2: 0.46) and P(Q25) 0.12; after a run of 12 or 13, P(Q11) is 0.08
+    higher (read 2: 0.11). The first cycle after a run of 20 or more is the
+    worst (Q11 +0.64). The addition is nearly the same in runs whose own
+    rates differ 4.5 times, so the model adds it, not multiplies: the
+    cluster's strands fall out of phase on the run, whatever the cluster's
+    quality.
+  - Model (`illumina.HomopolymerEffect`): a cycle is governed by the
+    longest run that ended before it; its lower-bin probabilities get
+    Add[length][offset][bin] times the read's strength. The expected
+    addition at the runs' rates of A/T runs (Rate) is taken from the
+    cycle's mean fractions, so reads of human composition keep the
+    profile's per-cycle fractions. Strengths: per length bin, 32 equally
+    likely values of a gamma of mean 1 and the fitted variance (2–22 after
+    runs of 8 or 9, 0.04–0.13 after 20 or more), one index per read, so a
+    read that loses much after one run loses much after any. The lower
+    bins' stickiness is refitted with the effect (`Stick`).
+  - Read classes: the profile's classes were fitted to all reads, whose
+    spread includes the loss of reads with runs, which the effect adds
+    again. Reads without a run take classes refitted to the run's reads
+    without one (Poisson-mixture EM over the same lower bins). Reads with
+    one take other weights of the same classes (`RunWeight`), fitted to
+    their cycles more than 20 before the run: real reads with a run are
+    poorer as a whole (DRR276626 read 2: P(10 or more low calls in 40 such
+    cycles) 0.027, against 0.014 in reads without a run of the same GC).
+    The cycles' base fractions are scaled so that the mix at the runs'
+    rates keeps the per-cycle fractions. The mates' joint class weights
+    (`PairParams.HomopolymerJoint`) of pairs without a run are fitted by EM
+    to those pairs. For a pair with a run in one or both mates they are a
+    mixture: with probability β (0.16–0.32) a mate with a run takes its
+    class from its own weights, independent of its mate, and otherwise
+    the pair draws jointly; β is the least that keeps the weights
+    non-negative. Raking the joint to the run weights alone passed the
+    loss on to the mate and coupled the pairs too much.
+  - Fit: indirect inference against reads generated from GRCh38 without
+    the effect (`fit_homopolymer.py`), then three rounds of
+    generate-and-refine.
+  - Closed loop (pooled, 11–20 cycles after the run, Q11): generated reads
+    add 0.414 and 0.458 after a run of 20 or more (runs 0.410 and 0.459),
+    and 0.067 and 0.112 after 12 or 13 (0.080 and 0.114). Against the
+    never-fitted runs, the pooled profile's additions are 0.007–0.011 from
+    theirs on average over length, offset and bin, against 0.080–0.083
+    without the effect. Mean Q is within 0.03 of the runs'. The
+    distribution of low calls per read is no further from the run's than
+    without the effect (+0.002). Over pairs without a run the mates
+    correlate within 0.016 of the run (pooled 0.645 against 0.641; 0.566
+    without the effect); over all pairs 0.552 against 0.559 (0.566).
+  - Classifiers (`classifier_homopolymer.tsv`, with minus without): every
+    change is from −0.0055 to +0.0044, within the classifiers' noise
+    (about ±0.0045). Against its own run, the pair classifier moves by
+    +0.0014 (DRR394916), +0.0044 (DRR276626) and −0.0005 (ERR15600747);
+    `novaseq6000-pooled` against the never-fitted runs by +0.0037
+    (DRR260182), −0.0021 (SRR30646135) and +0.0027 (ERR12737258).
+  - Costs and limits:
+    - Read 2's cycles 81 or more after a run of 8 or 9 get about twice
+      the run's loss (Q11 0.025–0.034 against 0.009–0.016).
+    - Runs of 30 or more are 3.7 times as common in DRR276626's reads 2 as
+      in reads from GRCh38 (447 against 122) and poorer. Poor reads seem
+      to make or lengthen runs, which the model's errors do not: in real
+      data part of the loss near a run is the cause of the run, and the
+      model gives all of it to the run.
+    - The loss before a run is largest for runs starting at cycles 60–79;
+      its cause is not settled.
+    - Runs of C or G are left out: real reads are poor before them
+      already, as if poor reads made them.
+    - GC-rich and GC-poor reads are still not poorer, and the mates'
+      strengths are independent.
+    - The effect follows the read's true bases: reads of uniform bases
+      have fewer runs, and are 0.1–0.14 better in mean Q than the
+      profile's.
+    - Generation takes about 12 % more CPU.
 - **Qualities now depend on the read's bases (#35)**, which brought the
   quality classifier from 0.586 to 0.524. Real NovaSeq qualities depend on
   the base's context more than on the base itself (R1 P(Q25) 0.047 after TT,
@@ -417,7 +496,8 @@ In the same runs the GC control scored 0.973–0.994 and the quality control
   pair +0.004), so they are not used. Each profile becomes closer to a copy
   of its own run, and real runs differ that much from each other. Part of
   the remaining per-read signal is in per-base mean quality and read-level
-  effects (GC-rich, homopolymer and poly-G reads are poorer in real data).
+  effects (GC-rich, homopolymer and poly-G reads are poorer in real data;
+  the homopolymer effect above now models runs of A or T).
   Read 2 also shows poly-G 4-mers in real data.
 - A single region biases composition (chr22: sequence 0.618), so the
   whole-genome reference is the meaningful comparison.

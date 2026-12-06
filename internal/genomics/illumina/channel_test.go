@@ -456,7 +456,7 @@ func TestDefaultModelsAreTheDefaultProfile(t *testing.T) {
 // factors: the reads are those of the model with Stick set to it. A read
 // without them (no sequence) keeps Stick.
 func TestQualityParams_ChannelStick(t *testing.T) {
-	p := profileDRR394916.Read1
+	p := profileDRR394916.Read1.WithoutHomopolymer() // whose Stick replaces ChannelStick
 	cs := []float64{0.2, 0.05}
 	a, b := p, p
 	a.ChannelStick, b.Stick, b.ChannelStick = cs, cs, nil

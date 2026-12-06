@@ -460,7 +460,8 @@ func TestIlluminaSpec_DefaultsAndValidate(t *testing.T) {
 	if l := (IlluminaSpec{QualityModel: IlluminaQualityLinear, Errors: IlluminaErrorsQuality}).WithDefaults(); l.Errors != IlluminaErrorsQuality {
 		t.Errorf("explicit errors overridden: %q", l.Errors)
 	}
-	for _, ok := range []IlluminaSpec{{}, {QualityModel: "linear"}, {InsertSize: InsertSizeSpec{Dist: "lognormal", Mean: 500, SD: 100, Min: 100, Max: 2000}}} {
+	for _, ok := range []IlluminaSpec{{}, {QualityModel: "linear"}, {InsertSize: InsertSizeSpec{Dist: "lognormal", Mean: 500, SD: 100, Min: 100, Max: 2000}},
+		{Homopolymer: IlluminaHomopolymerProfile}, {Homopolymer: IlluminaHomopolymerNone}, {QualityModel: "linear", Homopolymer: IlluminaHomopolymerNone}} {
 		if err := ok.Validate(); err != nil {
 			t.Errorf("%+v: %v", ok, err)
 		}
@@ -470,6 +471,7 @@ func TestIlluminaSpec_DefaultsAndValidate(t *testing.T) {
 		{InsertSize: InsertSizeSpec{Mean: -1}}, {InsertSize: InsertSizeSpec{SD: -1}},
 		{InsertSize: InsertSizeSpec{Min: -1}}, {InsertSize: InsertSizeSpec{Min: 500, Max: 400}},
 		{InsertSize: InsertSizeSpec{Max: 100}}, {InsertSize: InsertSizeSpec{Min: 1000}},
+		{Homopolymer: "gc"}, {QualityModel: "linear", Homopolymer: IlluminaHomopolymerProfile},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)

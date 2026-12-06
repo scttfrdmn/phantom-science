@@ -15,7 +15,8 @@ package genomics
 //   - pairDraws is called once per output stream and returns nil, or a
 //     function that draws both mates' quality classes of one pair, and
 //     their channel values, from r (the pair's shared stream), so that the
-//     R1 and R2 files regenerate the same draws.
+//     R1 and R2 files regenerate the same draws; it is given the pair's
+//     fragment (true bases, before sequencing errors) and read length.
 //   - errorModel is called once per output stream and returns a function
 //     applied to every read after variant injection and trimming, before the
 //     header is formatted. It receives the read's bases and Phred qualities
@@ -246,11 +247,16 @@ func (e *Engine) qualityModel() (func(r *rand.Rand, seq []byte, n, mate int, d i
 }
 
 // mateParams returns the binned quality models of the two mates of prof:
-// without their channel effects when illumina.channels is "none" (#36).
+// without their channel effects when illumina.channels is "none", and
+// without their homopolymer effects when illumina.homopolymer is "none"
+// (#36).
 func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, illumina.QualityParams) {
 	r1, r2 := prof.Read1, prof.Read2
 	if e.config.Illumina.Channels == types.IlluminaChannelsNone {
 		r1, r2 = r1.WithoutChannels(), r2.WithoutChannels()
+	}
+	if e.config.Illumina.Homopolymer == types.IlluminaHomopolymerNone {
+		r1, r2 = r1.WithoutHomopolymer(), r2.WithoutHomopolymer()
 	}
 	return r1, r2
 }
@@ -259,8 +265,10 @@ func (e *Engine) mateParams(prof *illumina.Profile) (illumina.QualityParams, ill
 // the mates have channel effects, their channel values
 // (illumina.PairParams.Draw), or nil when the mates' qualities are drawn
 // independently (single-end reads, models other than binned Illumina
-// qualities). It draws from r.
-func (e *Engine) pairDraws() func(r *rand.Rand) [2]illumina.ReadDraw {
+// qualities). It draws from r. With homopolymer effects the classes' joint
+// weights are those for whether each mate of n cycles of the fragment frag
+// has a run (illumina.PairParams.WithHomopolymer).
+func (e *Engine) pairDraws() func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw {
 	if !e.config.PairedEnd || !e.binnedQualities() {
 		return nil
 	}
@@ -270,7 +278,16 @@ func (e *Engine) pairDraws() func(r *rand.Rand) [2]illumina.ReadDraw {
 	}
 	r1, r2 := e.mateParams(prof)
 	pp, channels := prof.Pairs, r1.HasChannels() || r2.HasChannels()
-	return func(r *rand.Rand) [2]illumina.ReadDraw { return pp.Draw(r, channels) }
+	h1, h2 := r1.Homopolymer, r2.Homopolymer
+	if h1 == nil || h2 == nil {
+		return func(r *rand.Rand, _ []byte, _ int) [2]illumina.ReadDraw { return pp.Draw(r, channels) }
+	}
+	return func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw {
+		// Read 2 reads the fragment's end reverse complemented: its runs
+		// of A or T are the end's.
+		w := min(n, len(frag))
+		return pp.WithHomopolymer(h1.HasRun(frag[:w]), h2.HasRun(frag[len(frag)-w:])).Draw(r, channels)
+	}
 }
 
 // errorModel returns the sequencing-error model, or nil for none: the ONT

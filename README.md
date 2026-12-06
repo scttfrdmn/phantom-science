@@ -50,12 +50,29 @@ on `main` but not in a tagged release yet.
     (`scripts/acceptance/illumina_channels.sh`). This changes default
     output; `illumina.channels: none` (`--illumina-channels none`) turns it
     off (it costs about 5 % more CPU);
+  - lower quality after runs of A or T (unreleased): in the pooled runs
+    P(Q11) is 0.41 (read 1) and 0.46 (read 2) higher 11–20 cycles after a
+    run of 20 or more than at the same cycles of reads without one, and
+    0.08 and 0.11 higher after one of 12 or 13; it stays high to the read's
+    end, and reads differ a lot in how much they lose. Reads with a run are
+    also poorer as a whole, so their quality classes are fitted apart from
+    those of reads without one. Fitted to each profile's run(s); generated
+    reads add 0.41 and 0.46 (0.07 and 0.11), and those of the three
+    never-fitted runs are 0.007–0.011 from it on average over run length,
+    distance and bin, against 0.08 without the effect. Mean quality stays
+    within 0.03 of the runs' and the mates' coupling, over pairs without a
+    run, within 0.016 (0.08 lower without); the classifiers change by no
+    more than their noise (−0.005 to +0.004)
+    (`scripts/acceptance/illumina_homopolymer.sh`). This changes default
+    output; `illumina.homopolymer: none` (`--illumina-homopolymer none`)
+    turns it off (it costs about 12 % more CPU). Runs of C or G are left
+    out;
   - substitutions at the measured, cycle-dependent rates of each bin (for
     DRR276626: Q37 3.2e-4; Q25 0.07–0.25%; Q11 2.9–8.3%) with the measured substitution
     spectrum (C→A and G→T dominate); Q2 bases are `N`.
 
   The two reads of a pair share a quality class, as real mates do (default
-  profile: mates' below-Q30 counts correlate 0.56, against 0.56 in its
+  profile: mates' below-Q30 counts correlate 0.55, against 0.56 in its
   pooled reads and 0.37–0.62 in single runs). Real
   runs differ a lot from each other, so the model ships run profiles
   (`illumina.profile`, `generate --illumina-profile`), each fitted to one

@@ -22,10 +22,13 @@ import (
 // seeds: qualities with and without sequence, for every class, the
 // per-cycle targets, substitutions, error rates, mate classes and indel
 // errors with their qualities. The pins were taken on v0.16.0, before the
-// generalisation. Both leave out the reads' channel effects (#36), as
-// illumina.channels none does (withoutChannels), so that model stays
-// v0.16.0's; channelDigest pins the channel effects and what the model
-// draws with them (channelWant, taken when they were introduced).
+// generalisation. Both leave out the reads' channel and homopolymer effects
+// (#36), as illumina.channels none and illumina.homopolymer none do
+// (withoutEffects), so that model stays v0.16.0's; channelDigest pins the
+// channel effects and what the model draws with them, without the
+// homopolymer effect (channelWant, taken when they were introduced), and
+// homopolymerDigest the homopolymer effects and what the model draws with
+// both (homopolymerWant, likewise).
 var identityWant = map[string][2]string{
 	"novaseq6000-pooled": {"9baa2b388cf1deae72902782c5dc35c04bbf24105a1a84bd35c8b6560b8d4bd0",
 		"e544635bff99e7b3e4946db65d5bdd528cf40a6ddcd4b2fe613a472d0e71682d"},
@@ -43,6 +46,14 @@ var channelWant = map[string]string{
 	"novaseq6000-drr394916":   "a95fc90edbc98192cd60335c6e4c91f22097a1e725377354715a2fc5a2fe4ca6",
 	"novaseq6000-drr276626":   "65200b5f91762a3aa980592f6760b983402f42c09a605003b4ff8e3cf93b3a81",
 	"novaseq6000-err15600747": "a4a092ad35e9a80700639799010b3070e18066e03131a4dbfa500469358e0811",
+}
+
+// homopolymerWant pins homopolymerDigest, per profile.
+var homopolymerWant = map[string]string{
+	"novaseq6000-pooled":      "45fbafdcd32427d8e726ef70752fc4617ec074834c29e0496bc6e2ecb426d4cc",
+	"novaseq6000-drr394916":   "3d9f0de0add1c825f07daae0e413677f632aca95f839663314a3235f3f62e047",
+	"novaseq6000-drr276626":   "24b779db5cfcbec886cb9bba7fdbeee1cd42a0e58c391ac1ccfee28bd198fad6",
+	"novaseq6000-err15600747": "d9c7fa4ad27e50045160933735ba7d953a3eb4ae753dd96f1b2f997c4e3e2990",
 }
 
 // linearWant pins the linear model's substitutions (ApplyErrors,
@@ -251,12 +262,20 @@ func outputDigest(p *Profile) string {
 	return d.sum()
 }
 
-// withoutChannels returns p without its reads' channel effects (#36), the
-// model illumina.channels none gives.
-func withoutChannels(p *Profile) *Profile {
-	q := *p
-	q.Read1, q.Read2 = p.Read1.WithoutChannels(), p.Read2.WithoutChannels()
+// withoutEffects returns p without its reads' channel and homopolymer
+// effects (#36), the model of illumina.channels none and
+// illumina.homopolymer none.
+func withoutEffects(p *Profile) *Profile {
+	q := withoutHomopolymer(p)
+	q.Read1, q.Read2 = q.Read1.WithoutChannels(), q.Read2.WithoutChannels()
 	q.Pairs.ChannelCorr = 0
+	return q
+}
+
+// withoutHomopolymer returns p without its reads' homopolymer effects.
+func withoutHomopolymer(p *Profile) *Profile {
+	q := *p
+	q.Read1, q.Read2 = p.Read1.WithoutHomopolymer(), p.Read2.WithoutHomopolymer()
 	return &q
 }
 
@@ -305,6 +324,81 @@ func channelDigest(p *Profile) string {
 	return d.sum()
 }
 
+// homopolymerDigest hashes p's homopolymer effects (bins, additions, run
+// rates, strengths, stickiness, read classes and the mates' joint class
+// weights for them) and what the model draws with them (and the channel
+// effects)
+// from fixed seeds, for reads with runs of A, T, C and G of 6 to 40 at
+// every place.
+func homopolymerDigest(p *Profile) string {
+	d := newDigest()
+	for _, q := range []QualityParams{p.Read1, p.Read2} {
+		h := q.Homopolymer
+		if h == nil {
+			d.i(0)
+			continue
+		}
+		d.i(1, len(h.Lengths), len(h.Offsets), len(h.Rate))
+		d.i(h.Lengths...)
+		d.i(h.Offsets...)
+		for _, row := range h.Add {
+			for _, v := range row {
+				d.f(v...)
+			}
+		}
+		d.f(h.Rate...)
+		d.i(len(h.Strength))
+		for _, row := range h.Strength {
+			d.f(row...)
+		}
+		d.i(len(h.Stick), len(h.Weight), len(h.RunWeight))
+		d.f(h.Stick...)
+		d.f(h.Weight...)
+		d.f(h.RunWeight...)
+		for _, v := range h.Mult {
+			d.f(v...)
+		}
+		for c := 0; c < 400; c += 3 {
+			d.f(h.expected(c)...)
+		}
+		for _, n := range []int{40, 150, 151, 300} {
+			lv, _ := h.levels(n, len(q.Bins)-2)
+			d.f(lv[:len(q.Bins)-2]...)
+		}
+	}
+	for _, joint := range p.Pairs.HomopolymerJoint {
+		d.i(len(joint))
+		for _, row := range joint {
+			d.f(row...)
+		}
+	}
+	r, sr := newRand(700), newRand(701)
+	for _, n := range []int{151, 150, 40, 300} {
+		for range 500 {
+			seq := identitySeq(sr, n)
+			at, b := sr.IntN(n), "ATCG"[sr.IntN(4)]
+			for i := range min(6+sr.IntN(35), n-at) {
+				seq[at+i] = b
+			}
+			pairs := p.Pairs
+			if h1, h2 := p.Read1.Homopolymer, p.Read2.Homopolymer; h1 != nil && h2 != nil {
+				pairs = pairs.WithHomopolymer(h1.HasRun(seq), h2.HasRun(seq))
+			}
+			pair := pairs.Draw(r, true)
+			for mate, q := range []QualityParams{p.Read1, p.Read2} {
+				d.b(q.QualitiesForDraw(r, seq, pair[mate]))
+				for k := -1; k <= len(q.Classes); k++ {
+					d.b(q.QualitiesForClass(r, seq, k))
+				}
+				for c := 0; c < n; c += 5 {
+					d.f(q.TargetFor(seq, c)...)
+				}
+			}
+		}
+	}
+	return d.sum()
+}
+
 func linearDigest() string {
 	d := newDigest()
 	r, sr := newRand(500), newRand(501)
@@ -335,14 +429,20 @@ func TestNovaSeqProfiles_Identity(t *testing.T) {
 		if got := paramDigest(p); got != want[0] {
 			t.Errorf("%s: parameter digest %s, want %s", name, got, want[0])
 		}
-		if got := outputDigest(withoutChannels(p)); got != want[1] {
+		if got := outputDigest(withoutEffects(p)); got != want[1] {
 			t.Errorf("%s: output digest %s, want %s", name, got, want[1])
 		}
 		if !p.Read1.HasChannels() || !p.Read2.HasChannels() {
 			t.Errorf("%s: no channel effects", name)
 		}
-		if got := channelDigest(p); got != channelWant[name] {
+		if got := channelDigest(withoutHomopolymer(p)); got != channelWant[name] {
 			t.Errorf("%s: channel digest %s, want %s", name, got, channelWant[name])
+		}
+		if p.Read1.Homopolymer == nil || p.Read2.Homopolymer == nil {
+			t.Errorf("%s: no homopolymer effects", name)
+		}
+		if got := homopolymerDigest(p); got != homopolymerWant[name] {
+			t.Errorf("%s: homopolymer digest %s, want %s", name, got, homopolymerWant[name])
 		}
 	}
 	if got := linearDigest(); got != linearWant {

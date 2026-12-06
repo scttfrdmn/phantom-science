@@ -1,0 +1,8 @@
+key	value
+date	2026-12-06T00:00:20Z
+git	dfdd706a2b4ff07b7c28a640ba1761d0cfe856a9+dirty
+go	go1.27.4
+reference	hg38.primary.fa (24 contigs)
+pairs	200000
+seed	1
+refine	3

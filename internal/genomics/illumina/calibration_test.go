@@ -215,7 +215,12 @@ func testQualitiesMatch(t *testing.T, pr *Profile) {
 	real := loadReal(t, bins)
 	const reads = 100000
 	var genMean [2]float64
-	for i, p := range []QualityParams{pr.Read1, pr.Read2} {
+	// Without the homopolymer effect: the reads of humanBasesMate have more
+	// runs of A or T than the runs' reads (0.00073–0.00081 of 8 or more per
+	// position, against 0.00060–0.00068), so with it they would test the
+	// reads, not the model. The effect is checked with reads from GRCh38
+	// (TestCalibration_HomopolymerReads).
+	for i, p := range []QualityParams{pr.Read1.WithoutHomopolymer(), pr.Read2.WithoutHomopolymer()} {
 		rm := real[i]
 		n := len(rm.perCycle)
 		if n != pr.Run.ReadLength {

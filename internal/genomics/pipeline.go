@@ -140,8 +140,8 @@ type readPipeline struct {
 	qualities    func(r *rand.Rand, seq []byte, n, mate int, d illumina.ReadDraw) []byte
 	// pairDraws, when set, draws both mates' quality classes of a pair,
 	// and their channel values, from its shared stream (binned Illumina
-	// qualities).
-	pairDraws   func(r *rand.Rand) [2]illumina.ReadDraw
+	// qualities), given its fragment and read length.
+	pairDraws   func(r *rand.Rand, frag []byte, n int) [2]illumina.ReadDraw
 	applyErrors func(r *rand.Rand, seq, qual []byte) ([]byte, []byte)
 	// indels, when set, makes Illumina indel errors (#30): each read takes
 	// its bases from its template (the fragment, or the single-end read)
@@ -363,7 +363,7 @@ func (p *readPipeline) writeBatch(bw *bufio.Writer, r *rand.Rand, s batchSpec, s
 		}
 		draws := [2]illumina.ReadDraw{{Class: -1}, {Class: -1}}
 		if p.inserts != nil && p.pairDraws != nil {
-			draws = p.pairDraws(s.shared)
+			draws = p.pairDraws(s.shared, frag, length)
 		}
 		failed := p.inserts != nil && p.failure != nil && p.failure.Fails(s.shared)
 		rec.RefStart = readStart

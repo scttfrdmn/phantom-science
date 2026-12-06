@@ -198,15 +198,23 @@ func (p *Profile) Validate() error {
 	if err := p.Read2Failure.Validate(bins); err != nil {
 		return fmt.Errorf("%s: %w", p.Name, err)
 	}
-	if p.Pairs.Coupled() {
-		if len(p.Pairs.Joint) != len(p.Read1.Classes) {
-			return fmt.Errorf("%s: %d joint rows for %d read-1 classes", p.Name, len(p.Pairs.Joint), len(p.Read1.Classes))
+	hj := p.Pairs.HomopolymerJoint
+	for _, joint := range [][][]float64{p.Pairs.Joint, hj[0], hj[1], hj[2], hj[3]} {
+		if len(joint) == 0 {
+			continue
 		}
-		for _, row := range p.Pairs.Joint {
+		if len(joint) != len(p.Read1.Classes) {
+			return fmt.Errorf("%s: %d joint rows for %d read-1 classes", p.Name, len(joint), len(p.Read1.Classes))
+		}
+		for _, row := range joint {
 			if len(row) != len(p.Read2.Classes) {
 				return fmt.Errorf("%s: a joint row of %d for %d read-2 classes", p.Name, len(row), len(p.Read2.Classes))
 			}
 		}
+	}
+	if (hj[0] != nil || hj[1] != nil || hj[2] != nil || hj[3] != nil) &&
+		(hj[0] == nil || !p.Pairs.Coupled() || p.Read1.hpClasses([]byte{}) == nil || p.Read2.hpClasses([]byte{}) == nil) {
+		return fmt.Errorf("%s: joint class weights for homopolymer classes, but not both mates have them (or none for mates without a run)", p.Name)
 	}
 	if !(p.Pairs.ChannelCorr >= 0 && p.Pairs.ChannelCorr <= 1) {
 		return fmt.Errorf("%s: mate channel correlation %g", p.Name, p.Pairs.ChannelCorr)

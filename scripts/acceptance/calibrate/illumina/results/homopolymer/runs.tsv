@@ -1,0 +1,15 @@
+set	study	center	library_protocol	nominal_insert	read_length	pairs	md5_r1	md5_r2
+DRR276626	PRJDB11215	SAGA_U		626	151	200000	e74f844a2a16d15b10496df2f99b62c2	e2e45360457951787657ecb23c69d9b3
+DRR394916	PRJDB13883	NCCHD	TruSeq DNA PCR Free Kit	567	151	200000	c7676887d9c4de2b4a37736318084451	4df7119fc82eb558af41a8e76c63af77
+ERR15600747	PRJEB97783	European Bioinformatics Institute;SOTON	Peripheral blood mononuclear cell samples via venipuncture Qiagne DNeasy column extraction Agilent SureSelect QXT whole genome library preparation kit		150	200000	7992b99621cde9121271dc1e2ad43db5	89d645ed8d00d83b5967baf45830af5c
+DRR260182	PRJDB10898	NCCRI	TruSeq Nano DNA Library Prep Kit	292	150	200000	d35c7df4a75d810b63b0885f1d5eb9c7	321f20bfd1e6639091cbfcc7f14977b3
+SRR30646135	PRJNA200694	SUB14721553			151	200000	674edb2da5615854d80b2f8ad36e11b4	8f973726f7969019a89223425fc6f537
+ERR12737258	PRJEB73282	MRC Weatherall Institute of Molecular Medicine Clinical Genetics Group;MRC WIMM CGG			150	200000	90c512b51ca2c13f4518119838babe9d	8f2530ce709a611f77c4e8b51ff9c72b
+nobias-novaseq6000-pooled			generated, novaseq6000-pooled, homopolymer none (seed 1)		151	200000	506e0b6c51aa23f1dc1e1ca965d9120b	a39611c27fab9de4b8f1656919063c55
+nobias-novaseq6000-drr394916			generated, novaseq6000-drr394916, homopolymer none (seed 1)		151	200000	74366fbfc274056502a7701e9720dbc9	cb2c7620981e2c43de6c13ed3cf37c3a
+nobias-novaseq6000-drr276626			generated, novaseq6000-drr276626, homopolymer none (seed 1)		151	200000	e788c6221ad750b534fa1728556046af	93378d607d27225b4e92443ce4e6c913
+nobias-novaseq6000-err15600747			generated, novaseq6000-err15600747, homopolymer none (seed 1)		150	200000	187a6396896958d403901e1c76997a7a	a710a25f587d9669f3931439108339b0
+generated-novaseq6000-pooled			generated, novaseq6000-pooled, homopolymer profile (seed 1)		151	200000	9fc8265de266f2144a71220b45354a15	96e010532b91a349ce033113f9946256
+generated-novaseq6000-drr394916			generated, novaseq6000-drr394916, homopolymer profile (seed 1)		151	200000	10fc8807ea0e933f2356bc8be5d51fb4	2ee5e22b6b230df06fc828d34e2b1995
+generated-novaseq6000-drr276626			generated, novaseq6000-drr276626, homopolymer profile (seed 1)		151	200000	9f801623522f2e8f8e31dc7425297af3	e3cf1f3fe3335a8dfd525f502ece9894
+generated-novaseq6000-err15600747			generated, novaseq6000-err15600747, homopolymer profile (seed 1)		150	200000	66f9ada8ad8828716bce0480f3cbc062	4a347729c9454d1be96f70099fb255f7

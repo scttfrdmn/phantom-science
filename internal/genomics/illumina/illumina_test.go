@@ -248,7 +248,9 @@ func generate(p QualityParams, seed uint64, reads, n int, bases func(r *rand.Ran
 // headParams is the default read-2 model with a two-cycle head that never
 // writes the top bin (Q37), as HiSeq X's first cycles never write Q42.
 func headParams() QualityParams {
-	p := Read2
+	// Target has no read bases, so the reads drawn against it are without
+	// the homopolymer effect too.
+	p := Read2.WithoutHomopolymer()
 	p.Head = [][]float64{{0.002, 0.03, 0.968, 0}, {0, 0.02, 0.98, 0}}
 	return p
 }

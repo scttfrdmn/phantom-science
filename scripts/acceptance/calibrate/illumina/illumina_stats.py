@@ -108,6 +108,47 @@ Run with `python3 -I` (no third-party packages). Subcommands:
       channel_transitions.tsv, by mate and lower bin: the adjacent cycles
       (all of them) from a call in the bin, and how many of them stay in it.
 
+  homopolymer OUTDIR R1.fastq R2.fastq FIT.tsv [classes]
+      Homopolymer effects (#36): the low calls (each lower bin of FIT.tsv's
+      classes) around runs of one base of HPE_MIN or more, A/T and C/G apart,
+      each class's cycles governed by its own runs as in
+      illumina.HomopolymerEffect: a cycle after a run is governed by the
+      longest run that ended before it (the latest of equals; offset 1: the
+      first cycle after it), else one inside a run by that run, else one
+      before the read's first run by that run (offset: cycles to its
+      start). homopolymer.tsv: by mate, base class, run length bin
+      (HPE_LEN), region (before, in, after) and offset bin (HPE_BEFORE,
+      HPE_AFTER), the cycles, their low calls of each bin (obs_q<q>) and the
+      calls expected at the same cycles of reads without such a run
+      (exp_q<q>; head cycles left out). homopolymer_runs.tsv: the runs by
+      mate, base class and length (capped at HPE_CAP), and the read
+      positions; homopolymer_reads.tsv: the reads by their longest run;
+      homopolymer_cycles.tsv: by mate and cycle, over all reads, the reads,
+      their summed quality and their calls of each lower bin;
+      homopolymer_same.tsv: by mate and lower bin, its calls after the head
+      followed by a cycle and of them those followed by the same bin;
+      homopolymer_lowcounts.tsv: the reads by their lower-bin calls after
+      the head; homopolymer_dispersion.tsv:
+      by mate and run length bin, over reads with one run of A or T of
+      HPE_DISP_MIN or more, the mean and variance of their lower-bin calls
+      in the HPE_WIN cycles from HPE_GAP after the run's end, and the mean
+      and variance at the same cycles of reads without a run;
+      homopolymer_free.tsv: the reads without a run of A or T of HPE_MIN or
+      more by their calls of each lower bin after the head (as
+      read_composition.tsv); homopolymer_pairs.tsv: the correlation of the
+      mates' calls below Q30 and below Q20 over all pairs and over the
+      pairs neither mate of which has such a run (free). With classes (for the runs a profile
+      is fitted to), homopolymer_free_classes.tsv: the read classes of each
+      mate's reads without a run of A or T (Poisson-mixture EM over
+      homopolymer_free.tsv, started from FIT.tsv's classes and kept in their
+      order; multipliers relative to those reads' mean calls), the class
+      weights of reads with one (run_class: the same classes' likelihoods
+      of their calls from the head to HPE_RUN_GAP cycles before their first
+      run, at the run-free reads' rates by cycle) and the mates' joint
+      class weights of the pairs neither mate of which has one (the EM of
+      pairs, with those classes); homopolymer_free_summary.tsv: its pairs,
+      reads and log-likelihoods.
+
 All output is tab-separated with a header line.
 """
 
@@ -574,6 +615,372 @@ def channel_stats(outdir, paths, fit_path):
               [[m, ord(ch) - 33, v[0], v[1]] for (m, ch), v in sorted(trans.items())])
     write_tsv(os.path.join(outdir, "channel_summary.tsv"),
               ["mate", "low_calls", "reads", "mean_chi2", "mean_cg_excess", "cg_variance_ratio"], rows)
+
+
+# ---------------------------------------------------------------- homopolymer
+
+# Homopolymer effects (#36): runs of one base of HPE_MIN or more, length
+# bins from the lower edges HPE_LEN, offsets after a run's end (1: the
+# first cycle after it) from the lower edges HPE_AFTER, cycles before the
+# read's first such run from HPE_BEFORE.
+HPE_MIN = 8
+HPE_LEN = (8, 10, 12, 14, 16, 20)
+HPE_AFTER = (1, 2, 3, 6, 11, 21, 41, 81)
+HPE_BEFORE = (1, 6, 21)
+HPE_CAP = 40
+# The dispersion of the effect between reads: the low calls in the HPE_WIN
+# cycles from HPE_GAP after the end of a read's one run of A or T (of
+# HPE_DISP_MIN or more), against those of reads without a run at the same
+# cycles.
+HPE_DISP_MIN = 8
+HPE_GAP = 10
+HPE_WIN = 30
+
+
+def edge_bin(edges, x):
+    """The index of the bin of x among the lower edges edges (x >= edges[0])."""
+    return sum(1 for e in edges if x >= e) - 1
+
+
+def edge_label(edges, i):
+    if i == len(edges) - 1:
+        return f"{edges[i]}+"
+    return str(edges[i]) if edges[i + 1] == edges[i] + 1 else bin_label(edges[i], edges[i + 1])
+
+
+def long_runs(s):
+    """The runs of one of A, C, G, T of HPE_MIN or more in s: (start, end,
+    length, "AT" or "CG")."""
+    return [(m.start(), m.end(), m.end() - m.start(), "AT" if m.group()[0] in "AT" else "CG")
+            for m in HP_RE.finditer(s) if m.end() - m.start() >= HPE_MIN]
+
+
+def homopolymer_stats(outdir, paths, fit_path, classes=False):
+    lower, _ = read_classes(fit_path)
+    heads = read_heads(fit_path)
+    low_chars = [chr(33 + q) for q in lower]
+    nl = len(lower)
+    acc = {}  # (mate, base, length bin, region, offset bin) -> [cycles, obs..., exp...]
+    longest = {}  # (mate, base, length bin) -> reads, by the read's longest run
+    run_n = {}  # (mate, base, length capped at HPE_CAP) -> runs
+    positions = {}  # mate -> read positions (cycles of all reads)
+    cycles = {}  # (mate, cycle) -> [reads, sum of Q, calls of each lower bin], all reads
+    same = {}  # (mate, lower bin) -> [cycles in it with a next one, of them followed by it], after the head
+    lowcounts = {}  # (mate, lower-bin calls after the head) -> reads
+    free = {}  # (mate, calls of each lower bin after the head) -> reads without a run of A or T
+    disp = {}  # (mate, length bin) -> [reads, sum k, sum k^2, sum of the free mean, sum of the free variance]
+    free1 = []  # by read 1: its calls of each lower bin after the head, None with a run of A or T
+    low1 = []  # by read 1: its calls below Q30 and below Q20
+    free_pairs = {}  # (read 1's calls, read 2's) -> pairs of which neither mate has a run of A or T
+    run_win = {}  # (mate, end, calls of each lower bin in [head, end)) -> reads with a run of A or T, end = its first's start - HPE_RUN_GAP
+    rates = {}  # mate -> by cycle, each lower bin's rate in reads without a run
+    low_pairs = {"all": ([], [], [], []), "free": ([], [], [], [])}  # the mates' calls below Q30 and Q20
+    for mate, path in enumerate(paths, start=1):
+        h = heads[mate]
+        # Pass 1: the rate of each lower bin by cycle in reads without a run.
+        base_n, base_o = [], []
+        win = []  # by window start: [reads, sum k, sum k^2] of the lower-bin calls of reads without a run
+        reads = 0
+        for s, q in fastq_records(path):
+            reads += 1
+            for c, ch in enumerate(q):
+                a = cycles.get((mate, c + 1))
+                if a is None:
+                    a = cycles[(mate, c + 1)] = [0] * (2 + nl)
+                a[0] += 1
+                a[1] += ord(ch) - 33
+                for b in range(nl):
+                    a[2 + b] += ch == low_chars[b]
+            for c in range(h, len(q) - 1):
+                if q[c] in low_chars:
+                    a = same.setdefault((mate, q[c]), [0, 0])
+                    a[0] += 1
+                    a[1] += q[c + 1] == q[c]
+            k = (mate, sum(1 for ch in q[h:] if ch in low_chars))
+            lowcounts[k] = lowcounts.get(k, 0) + 1
+            runs = long_runs(s)
+            fk = None
+            at = [r for r in runs if r[3] == "AT"]
+            if not at:
+                fk = tuple(q.count(ch, h) for ch in low_chars)
+                free[(mate,) + fk] = free.get((mate,) + fk, 0) + 1
+            elif classes and at[0][0] - HPE_RUN_GAP - h >= HPE_RUN_WIN:
+                e = at[0][0] - HPE_RUN_GAP
+                k = (mate, e) + tuple(q.count(ch, h, e) for ch in low_chars)
+                run_win[k] = run_win.get(k, 0) + 1
+            l30 = sum(q.count(ch) for ch in BELOW30)
+            l20 = sum(q.count(ch) for ch in BELOW30[:20])
+            if mate == 1:
+                free1.append(fk)
+                low1.append((l30, l20))
+            elif reads <= len(free1):
+                i = reads - 1
+                sets = ("all", "free") if fk is not None and free1[i] is not None else ("all",)
+                for x in sets:
+                    a = low_pairs[x]
+                    a[0].append(low1[i][0])
+                    a[1].append(l30)
+                    a[2].append(low1[i][1])
+                    a[3].append(l20)
+                if classes and len(sets) == 2:
+                    k = (free1[i], fk)
+                    free_pairs[k] = free_pairs.get(k, 0) + 1
+            if runs:
+                continue
+            pre = [0]
+            for ch in q:
+                pre.append(pre[-1] + (ch in low_chars))
+            while len(win) < len(q) - HPE_WIN + 1:
+                win.append([0, 0, 0])
+            for w in range(h, len(q) - HPE_WIN + 1):
+                x = pre[w + HPE_WIN] - pre[w]
+                a = win[w]
+                a[0] += 1
+                a[1] += x
+                a[2] += x * x
+            while len(base_n) < len(q):
+                base_n.append(0)
+                base_o.append([0] * nl)
+            for c in range(h, len(q)):
+                base_n[c] += 1
+                ch = q[c]
+                for b in range(nl):
+                    if ch == low_chars[b]:
+                        base_o[c][b] += 1
+        rate = [[o / n if n else 0.0 for o in os_] for n, os_ in zip(base_n, base_o)]
+        rates[mate] = rate
+        longest[(mate, "none", -1)] = reads
+        # Pass 2: reads with a run, against that rate at the same cycles.
+        for s, q in fastq_records(path):
+            positions[mate] = positions.get(mate, 0) + len(s)
+            runs = long_runs(s)
+            for r in runs:
+                k = (mate, r[3], min(r[2], HPE_CAP))
+                run_n[k] = run_n.get(k, 0) + 1
+            if not runs:
+                continue
+            top = max(runs, key=lambda r: (r[2], r[0]))
+            k = (mate, top[3], edge_bin(HPE_LEN, top[2]))
+            longest[k] = longest.get(k, 0) + 1
+            # dispersion: one run, of A or T, the window inside the read
+            w = runs[0][1] + HPE_GAP
+            if len(runs) == 1 and runs[0][3] == "AT" and runs[0][2] >= HPE_DISP_MIN and w >= h and w < len(win) and win[w][0]:
+                x = sum(1 for ch in q[w:w + HPE_WIN] if ch in low_chars)
+                n0, s1, s2 = win[w]
+                a = disp.setdefault((mate, edge_bin(HPE_LEN, runs[0][2])), [0, 0, 0, 0.0, 0.0])
+                a[0] += 1
+                a[1] += x
+                a[2] += x * x
+                a[3] += s1 / n0
+                a[4] += s2 / n0 - (s1 / n0) ** 2
+            # Each base class's cycles, governed by its own runs
+            # (illumina.HomopolymerEffect).
+            for x in ("AT", "CG"):
+                xr = [r for r in runs if r[3] == x]
+                if not xr:
+                    continue
+                first = xr[0]
+                for c in range(h, min(len(q), len(rate))):
+                    gov = None  # the longest run that ended before c (the latest of equals)
+                    for r in xr:
+                        if r[1] <= c and (gov is None or r[2] >= gov[2]):
+                            gov = r
+                    inside = next((r for r in xr if r[0] <= c < r[1]), None)
+                    if gov is not None:
+                        key = (mate, x, edge_bin(HPE_LEN, gov[2]), "after", edge_bin(HPE_AFTER, c - gov[1] + 1))
+                    elif inside is not None:
+                        key = (mate, x, edge_bin(HPE_LEN, inside[2]), "in", 0)
+                    else:
+                        key = (mate, x, edge_bin(HPE_LEN, first[2]), "before", edge_bin(HPE_BEFORE, first[0] - c))
+                    a = acc.setdefault(key, [0] + [0.0] * (2 * nl))
+                    a[0] += 1
+                    ch = q[c]
+                    for b in range(nl):
+                        a[1 + b] += ch == low_chars[b]
+                        a[1 + nl + b] += rate[c][b]
+    rows = []
+    for (m, base, li, region, oi), a in sorted(acc.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], ["before", "in", "after"].index(kv[0][3]), kv[0][4])):
+        off = "-" if region == "in" else edge_label(HPE_AFTER if region == "after" else HPE_BEFORE, oi)
+        rows.append([m, base, edge_label(HPE_LEN, li), region, off, a[0]] + [int(x) for x in a[1:1 + nl]] + [fmt(x) for x in a[1 + nl:]])
+    write_tsv(os.path.join(outdir, "homopolymer.tsv"),
+              ["mate", "base", "length", "region", "offset", "cycles"] + [f"obs_q{q}" for q in lower] + [f"exp_q{q}" for q in lower],
+              rows)
+    write_tsv(os.path.join(outdir, "homopolymer_runs.tsv"), ["mate", "base", "length", "runs", "positions"],
+              [[m, base, L, v, positions[m]] for (m, base, L), v in sorted(run_n.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_cycles.tsv"), ["mate", "cycle", "reads", "sum_q"] + [f"n_q{q}" for q in lower],
+              [[m, c] + a for (m, c), a in sorted(cycles.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_same.tsv"), ["mate", "quality", "from", "same"],
+              [[m, ord(ch) - 33, a[0], a[1]] for (m, ch), a in sorted(same.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_lowcounts.tsv"), ["mate", "low_calls", "reads"],
+              [[m, k, v] for (m, k), v in sorted(lowcounts.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_free.tsv"), ["mate"] + [f"n_q{q}" for q in lower] + ["reads"],
+              [list(k) + [v] for k, v in sorted(free.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_dispersion.tsv"),
+              ["mate", "length", "reads", "window", "mean_k", "var_k", "free_mean_k", "free_var_k"],
+              [[m, edge_label(HPE_LEN, li), a[0], HPE_WIN, fmt(a[1] / a[0]), fmt(a[2] / a[0] - (a[1] / a[0]) ** 2),
+                fmt(a[3] / a[0]), fmt(a[4] / a[0])] for (m, li), a in sorted(disp.items())])
+    write_tsv(os.path.join(outdir, "homopolymer_reads.tsv"), ["mate", "base", "length", "reads"],
+              [[m, base, "-" if li < 0 else edge_label(HPE_LEN, li), v] for (m, base, li), v in sorted(longest.items())])
+    pairs = [["all", len(low_pairs["all"][0])], ["free", len(low_pairs["free"][0])]]
+    write_tsv(os.path.join(outdir, "homopolymer_pairs.tsv"), ["pairs", "count", "lowq30_count_correlation", "lowq20_count_correlation"],
+              [[x, n, fmt(statistics.correlation(*low_pairs[x][:2])), fmt(statistics.correlation(*low_pairs[x][2:]))] for x, n in pairs])
+    if classes:
+        free_classes(outdir, lower, fit_path, free, free_pairs, run_win, rates, heads)
+
+
+HPE_EM_ITERS = 400  # the classes of the reads without a run (as fit_illumina.py)
+# The class weights of reads with a run of A or T of HPE_MIN or more: the
+# calls of their cycles from the head to HPE_RUN_GAP before their first
+# such run (beyond the effect's reach), of reads with HPE_RUN_WIN such
+# cycles or more.
+HPE_RUN_GAP = 20
+HPE_RUN_WIN = 10
+
+
+def em_classes(rows, w, mult, lam_all):
+    """The Poisson-mixture EM of fit_illumina.py over rows (counts, reads),
+    started from classes (w, mult) of expected calls lam_all per read and
+    kept in their order: (weights, multipliers relative to the rows' mean
+    calls, those mean calls)."""
+    tot = sum(n for _, n in rows)
+    nb = len(lam_all)
+    lam = [sum(c[b] * n for c, n in rows) / tot for b in range(nb)]
+    K = len(w)
+    m = [[mult[k][b] * lam_all[b] / lam[b] for b in range(nb)] for k in range(K)]
+    w = list(w)
+    for _ in range(HPE_EM_ITERS):
+        a = [[math.log(max(m[k][b], 1e-300) * lam[b]) for b in range(nb)] for k in range(K)]
+        c0 = [math.log(w[k]) - sum(m[k][b] * lam[b] for b in range(nb)) for k in range(K)]
+        sw = [0.0] * K
+        sn = [[0.0] * nb for _ in range(K)]
+        for counts, n in rows:
+            lp = [c0[k] + sum(x * y for x, y in zip(counts, a[k])) for k in range(K)]
+            mx = max(lp)
+            e = [math.exp(v - mx) for v in lp]
+            z = sum(e)
+            for k in range(K):
+                r = n * e[k] / z
+                sw[k] += r
+                for b, x in enumerate(counts):
+                    if x:
+                        sn[k][b] += r * x
+        w = [x / tot for x in sw]
+        m = [[max(sn[k][b] / (sw[k] * lam[b]), 1e-300) if sw[k] else m[k][b] for b in range(nb)] for k in range(K)]
+    levels = [sum(mk) for mk in m]
+    if levels != sorted(levels):
+        raise SystemExit(f"refitted read classes out of order: {levels}")
+    return w, m, lam
+
+
+def run_weights(rows, w, mult, lam, rate, h):
+    """The class weights of reads with a run by EM over rows (end, counts,
+    reads): the calls of cycles h to end of a read of class k are Poisson,
+    of mean mult[k][b] lam[b] times the share of the run-free reads' calls
+    of bin b at those cycles (rate), with the classes' multipliers fixed;
+    started from w."""
+    nb = len(lam)
+    tot_rate = [sum(r[b] for r in rate[h:]) for b in range(nb)]
+    cum = {}
+    for e, _, _ in rows:
+        if e not in cum:
+            cum[e] = [lam[b] * sum(r[b] for r in rate[h:e]) / tot_rate[b] for b in range(nb)]
+    K = len(w)
+    pre = []  # per row: the classes' log-likelihoods
+    for e, counts, n in rows:
+        ex = cum[e]
+        l = []
+        for k in range(K):
+            t = 0.0
+            for x, mb, eb in zip(counts, mult[k], ex):
+                u = mb * eb
+                t += x * math.log(max(u, 1e-300)) - u
+            l.append(t)
+        mx = max(l)
+        pre.append(([math.exp(t - mx) for t in l], n))
+    tot = sum(n for _, n in pre)
+    w = list(w)
+    for _ in range(HPE_EM_ITERS):
+        sw = [0.0] * K
+        for e, n in pre:
+            z = sum(wk * ek for wk, ek in zip(w, e))
+            for k in range(K):
+                sw[k] += n * w[k] * e[k] / z
+        w = [x / tot for x in sw]
+    return w, tot
+
+
+def free_classes(outdir, lower, fit_path, free, free_pairs, run_win, rates, heads):
+    """The read classes of the reads without a run of A or T of HPE_MIN or
+    more, those of reads with one, and the mates' joint class weights of the
+    pairs without one (illumina.HomopolymerEffect Weight, Mult and
+    RunWeight, Pairs.HomopolymerJoint): each mate's classes by em_classes
+    started from FIT.tsv's; the weights of reads with a run by run_weights
+    from their cycles more than HPE_RUN_GAP before it (run_win), started
+    from those of reads without; then the joint weights W[k1][k2] by the EM
+    of pair_stats over the pairs neither mate of which has a run, with the
+    classes' likelihoods fixed, started from independent mates."""
+    _, fits = read_classes(fit_path)
+    nl = len(lower)
+    out, run_w, run_n = {}, {}, {}
+    for m in (1, 2):
+        rows = [(k[1:], n) for k, n in sorted(free.items()) if k[0] == m]
+        cls, lam_all = fits[m]
+        w, mult, lam = em_classes(rows, [c[0] for c in cls], [list(c[1:]) for c in cls], lam_all)
+        out[m] = (w, mult, lam)
+        rr = [(k[1], k[2:], n) for k, n in sorted(run_win.items()) if k[0] == m]
+        run_w[m], run_n[m] = run_weights(rr, w, mult, lam, rates[m], heads[m])
+    # Each pair's likelihood under each class of each mate, scaled to its
+    # largest; classes below 1e-12 of it left out.
+    rows = []
+    for (c1, c2), n in sorted(free_pairs.items()):
+        ls = []
+        for m, counts in ((1, c1), (2, c2)):
+            w, mult, lam = out[m]
+            l = []
+            for mk in mult:
+                t = -sum(math.lgamma(x + 1) for x in counts)
+                for x, mb, la in zip(counts, mk, lam):
+                    u = mb * la
+                    t += x * math.log(u) - u
+                l.append(t)
+            mx = max(l)
+            ls.append((mx, [(k, math.exp(t - mx)) for k, t in enumerate(l) if t - mx > -27.6]))
+        rows.append((ls[0][0] + ls[1][0], ls[0][1], ls[1][1], n))
+    w1, w2 = out[1][0], out[2][0]
+    K1, K2 = len(w1), len(w2)
+    tot = sum(r[3] for r in rows)
+
+    def step(W):
+        S = [[0.0] * K2 for _ in range(K1)]
+        ll = 0.0
+        for mx, e1, e2, n in rows:
+            z = 0.0
+            for i, a in e1:
+                Wi = W[i]
+                z += a * sum(Wi[j] * b for j, b in e2)
+            ll += n * (mx + math.log(z))
+            c = n / z
+            for i, a in e1:
+                Wi, Si, ca = W[i], S[i], c * a
+                for j, b in e2:
+                    Si[j] += ca * Wi[j] * b
+        return [[S[i][j] / tot for j in range(K2)] for i in range(K1)], ll
+
+    W = [[w1[i] * w2[j] for j in range(K2)] for i in range(K1)]
+    _, ll_indep = step(W)
+    for _ in range(PAIR_EM_ITERS):
+        W, ll = step(W)
+    head = ["kind", "mate", "class", "class_r2", "weight"] + [f"mult_q{q}" for q in lower]
+    body = [["class", m, k, "-", fmt(out[m][0][k], 8)] + [fmt(v, 8) for v in out[m][1][k]]
+            for m in (1, 2) for k in range(len(out[m][0]))]
+    body += [["run_class", m, k, "-", fmt(run_w[m][k], 8)] + ["-"] * nl for m in (1, 2) for k in range(len(run_w[m]))]
+    body += [["joint", "pair", i, j, fmt(W[i][j], 8)] + ["-"] * nl for i in range(K1) for j in range(K2)]
+    write_tsv(os.path.join(outdir, "homopolymer_free_classes.tsv"), head, body)
+    summary = [["pairs_free", tot], ["distinct_count_tuples", len(rows)], ["loglik_independent", fmt(ll_indep, 10)],
+               ["loglik_coupled", fmt(ll, 10)], ["em_iterations", PAIR_EM_ITERS]]
+    for m in (1, 2):
+        summary += [[f"free_reads_r{m}", sum(n for k, n in free.items() if k[0] == m)], [f"run_reads_r{m}", run_n[m]]]
+    write_tsv(os.path.join(outdir, "homopolymer_free_summary.tsv"), ["key", "value"], summary)
 
 
 # ---------------------------------------------------------------- pairs
@@ -1930,6 +2337,8 @@ def main(argv):
         readthrough_stats(outdir, argv[3:5])
     elif cmd == "channel" and len(argv) == 6:
         channel_stats(outdir, argv[3:5], argv[5])
+    elif cmd == "homopolymer" and (len(argv) == 6 or len(argv) == 7 and argv[6] == "classes"):
+        homopolymer_stats(outdir, argv[3:5], argv[5], len(argv) == 7)
     elif cmd == "structure" and len(argv) in (5, 6):
         structure_stats(outdir, argv[3:5], *argv[5:])
     else:

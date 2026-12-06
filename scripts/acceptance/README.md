@@ -17,6 +17,7 @@ is missing.
 | `illumina_gcbias.sh` | Library GC bias: fragment GC of real pairs against reads generated without the bias, each profile's fit, the closed loop, the never-fitted runs at their own insert sizes, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/gcbias/` (see below) |
 | `illumina_readthrough.sh` | Adapter read-through of short inserts and read-2 failures: each run's share and calls, each profile's fit, the closed loop, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/readthrough/` (see below) |
 | `illumina_channels.sh` | Channel strengths: how unevenly each read's low calls fall on its bases and how alike the mates are, against reads generated without the effect; each profile's fit and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-04: results in `calibrate/illumina/results/channels/` (see below) |
+| `illumina_homopolymer.sh` | Homopolymer effect: the low calls before, inside and after runs of A or T against reads without one, by run length and distance; each profile's fit (additions, strengths, stickiness, the read classes of reads with and without a run, the mates' joint weights) and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-05: results in `calibrate/illumina/results/homopolymer/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
 Until a script has been run, the feature it checks has only the repository's
@@ -605,3 +606,86 @@ check the profiles against these tables. A run takes about 30 minutes on
 | novaseq6000-pooled on SRR30646135 (never fitted) | 0.651 | 0.645 |
 | novaseq6000-pooled on ERR12737258 (never fitted) | 0.612 | 0.597 |
 | novaseq6000-pooled on its three runs | 0.601–0.692 | 0.595–0.687 |
+
+## illumina_homopolymer.sh (#36)
+
+```sh
+scripts/acceptance/illumina_homopolymer.sh hg38.primary.fa
+```
+
+Measures how the low calls of the runs of `RUNS` (the profiles' three runs
+and the three never-fitted ones; the first 200,000 pairs of each, streamed
+from ENA) rise around runs of A or T. A cycle near a run is compared with
+the same cycle of reads without a run of 8 or more; the difference, by run
+length, offset from the run and lower bin, is the addition.
+`illumina_stats.py homopolymer` writes, per set:
+- `homopolymer.tsv`: the cycles and their lower-bin calls by mate, run
+  length, region (before, inside, after) and offset, and those expected
+  from the reads without a run at the same cycles;
+- `homopolymer_runs.tsv`, `homopolymer_reads.tsv`: the runs by base and
+  length, and the reads by their longest run;
+- `homopolymer_cycles.tsv`, `homopolymer_same.tsv`,
+  `homopolymer_lowcounts.tsv`: per cycle fractions, how often each lower
+  bin repeats at the next cycle, and the reads by their low calls;
+- `homopolymer_dispersion.tsv`: the spread between reads of the low calls
+  after a run, which gives the variance of each read's strength;
+- `homopolymer_free.tsv`, `homopolymer_pairs.tsv`: the reads without a
+  run, and the mates' correlation of below-Q30 and below-Q20 calls over
+  all pairs and over pairs without a run;
+- for a set a profile is fitted to, `homopolymer_free_classes.tsv` and
+  `homopolymer_free_summary.tsv`: the read classes of the reads without a
+  run (Poisson-mixture EM from the profile's classes), the class weights of
+  reads with one (fitted to their cycles more than 20 before the run), and
+  the mates' joint class weights of the pairs without a run.
+
+Reads generated without the effect (`illumina.homopolymer none`,
+`nobias-PROFILE`) give the run rates and what the model does without it.
+`fit_homopolymer.py fit` fits each profile (`illumina.HomopolymerEffect`:
+the additions, the strengths, the stickiness, the classes of reads with
+and without a run; and `PairParams.HomopolymerJoint`, the mates' joint
+weights by which mates have a run) and writes
+`internal/genomics/illumina/profile_homopolymer.go`. Then:
+- **Refine** (`REFINE` rounds, default 3): reads generated with the fit
+  (`generated-PROFILE`) are measured, and `fit_homopolymer.py refine`
+  corrects the additions, strengths and stickiness by the gap to the run.
+- **Closed loop:** `fit_homopolymer.py compare` writes
+  `homopolymer_compare.tsv` (the additions of the runs, of reads generated
+  with and without the effect, and of the never-fitted runs) and
+  `homopolymer_reads_compare.tsv` (mean Q, per-cycle fractions, repeats,
+  low calls per read, strength variances and the mates' coupling).
+- **Classifiers:** `run_e2e_tests` without and with the effect for each
+  profile against its run(s), and `novaseq6000-pooled` against the
+  never-fitted runs (`classifier_homopolymer.tsv`, `classifiers/`).
+
+`TestCalibration_HomopolymerIsTheFit`, `TestCalibration_HomopolymerClosedLoop`
+and `TestCalibration_HomopolymerReads` check the profiles against these
+tables. A run takes about 40 minutes on 14 cores once the reads are
+downloaded.
+
+| Pooled runs, Q11 added 11–20 cycles after the run | Run | Without | With |
+|---|---|---|---|
+| Read 1, run of 20 or more | 0.410 | −0.005 | 0.414 |
+| Read 2, run of 20 or more | 0.459 | −0.010 | 0.458 |
+| Read 1, run of 12 or 13 | 0.080 | 0.000 | 0.067 |
+| Read 2, run of 12 or 13 | 0.114 | −0.004 | 0.112 |
+| Never-fitted runs, mean distance of all additions | | 0.080–0.083 | 0.007–0.011 |
+
+| Pooled runs | Run | Without | With |
+|---|---|---|---|
+| Mean Q, read 1 / read 2 | 35.361 / 34.995 | 35.355 / 35.002 | 35.348 / 34.987 |
+| Mates' correlation (below Q30), all pairs | 0.559 | 0.566 | 0.552 |
+| Mates' correlation (below Q30), pairs without a run | 0.641 | 0.566 | 0.645 |
+
+| Pair classifier | Without | With |
+|---|---|---|
+| novaseq6000-drr394916 on DRR394916 | 0.542 | 0.543 |
+| novaseq6000-drr276626 on DRR276626 | 0.524 | 0.528 |
+| novaseq6000-err15600747 on ERR15600747 | 0.552 | 0.551 |
+| novaseq6000-pooled on DRR260182 (never fitted) | 0.583 | 0.587 |
+| novaseq6000-pooled on SRR30646135 (never fitted) | 0.645 | 0.643 |
+| novaseq6000-pooled on ERR12737258 (never fitted) | 0.597 | 0.599 |
+| novaseq6000-pooled on its three runs | 0.595–0.687 | 0.595–0.685 |
+
+Every classifier changes by −0.0055 to +0.0044, within its noise. Read 2's
+cycles 81 or more after a run of 8 or 9 get about twice the run's loss;
+runs of C or G are left out (see `docs/SCIENTIFIC_VALIDATION.md`).

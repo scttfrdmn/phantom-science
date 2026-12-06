@@ -249,7 +249,8 @@ func testContextMatches(t *testing.T, pr *Profile) {
 	real := realContext(t, bins)
 	gen := newContextCounts(bins)
 	const reads = 100000
-	for m, p := range []QualityParams{pr.Read1, pr.Read2} {
+	// Without the homopolymer effect, as in testQualitiesMatch.
+	for m, p := range []QualityParams{pr.Read1.WithoutHomopolymer(), pr.Read2.WithoutHomopolymer()} {
 		genContext(p, m, uint64(20+m), reads, pr.Run.ReadLength, gen)
 	}
 	tol := contextTol(pr)
@@ -349,17 +350,20 @@ func TestQualitiesFor_FrequenciesMatchTarget(t *testing.T) {
 	const reads = 40000
 	sr := newRand(5)
 	gc := []byte("GCGGCCGCGGGCCCGCGCGGCGCCGGGCGCGCCCGG")
+	r1, r2 := Read1.WithoutChannels().WithoutHomopolymer(), Read2.WithoutChannels().WithoutHomopolymer()
 	for _, tc := range []struct {
 		name string
 		p    QualityParams
 		seq  []byte
 	}{
-		// TargetFor leaves out the channel effects (channel_test.go).
-		{"read 1 sample", Read1.WithoutChannels(), humanBasesMate(sr, 151, 0)},
-		{"read 2 sample", Read2.WithoutChannels(), humanBasesMate(sr, 151, 1)},
-		{"read 1 poly-A", Read1.WithoutChannels(), []byte(strings.Repeat("A", 60) + string(humanBasesMate(sr, 91, 0)))},
-		{"read 2 GC-rich", Read2.WithoutChannels(), []byte(strings.Repeat(string(gc), 5)[:151])},
-		{"read 1 with N, 40 bases", Read1.WithoutChannels(), []byte("ACGTNACGTTTGGGNNCCAATTGGCCAAGGTTCCAGTCGA")},
+		// TargetFor leaves out the channel effects (channel_test.go) and
+		// the homopolymer effect's per-read strengths, and the chain
+		// follows the effect's jumps with a lag (homopolymer_test.go).
+		{"read 1 sample", r1, humanBasesMate(sr, 151, 0)},
+		{"read 2 sample", r2, humanBasesMate(sr, 151, 1)},
+		{"read 1 poly-A", r1, []byte(strings.Repeat("A", 60) + string(humanBasesMate(sr, 91, 0)))},
+		{"read 2 GC-rich", r2, []byte(strings.Repeat(string(gc), 5)[:151])},
+		{"read 1 with N, 40 bases", r1, []byte("ACGTNACGTTTGGGNNCCAATTGGCCAAGGTTCCAGTCGA")},
 	} {
 		n := len(tc.seq)
 		nb := len(tc.p.Bins)

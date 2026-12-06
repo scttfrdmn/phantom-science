@@ -262,6 +262,10 @@ const (
 	// IlluminaSpec.Channels.
 	IlluminaChannelsProfile = "profile"
 	IlluminaChannelsNone    = "none"
+	// IlluminaHomopolymerProfile and IlluminaHomopolymerNone are the
+	// values of IlluminaSpec.Homopolymer.
+	IlluminaHomopolymerProfile = "profile"
+	IlluminaHomopolymerNone    = "none"
 	// The default insert size is lognormal with the mean and SD measured on
 	// proper pairs of NovaSeq 6000 run DRR276626 aligned to GRCh38 (454.5 ±
 	// 99.8, right-skewed; scripts/acceptance/illumina_calibrate.sh), the
@@ -346,6 +350,13 @@ type IlluminaSpec struct {
 	// the library, so the default profile has it too. It needs
 	// quality_model binned.
 	Channels string `json:"channels,omitempty" yaml:"channels,omitempty"`
+	// Homopolymer is the loss of quality after runs of A or T (#36):
+	// "profile", the cycles after a run of 8 or more get more of the
+	// lower bins, by its length and the distance from it, as in the
+	// profile's run(s); or "none". Empty means "profile": like the
+	// channels, it belongs to the instrument, so the default profile has
+	// it too. It needs quality_model binned.
+	Homopolymer string `json:"homopolymer,omitempty" yaml:"homopolymer,omitempty"`
 }
 
 // InsertSizeSpec is the fragment (insert) length distribution of paired-end
@@ -440,6 +451,15 @@ func (s IlluminaSpec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown illumina channels %q: want profile or none", s.Channels)
+	}
+	switch s.Homopolymer {
+	case "", IlluminaHomopolymerNone:
+	case IlluminaHomopolymerProfile:
+		if s.QualityModel != IlluminaQualityBinned {
+			return fmt.Errorf("illumina homopolymer profile needs quality_model binned, not %s", s.QualityModel)
+		}
+	default:
+		return fmt.Errorf("unknown illumina homopolymer %q: want profile or none", s.Homopolymer)
 	}
 	is := s.InsertSize
 	switch is.Dist {

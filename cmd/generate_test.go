@@ -50,7 +50,7 @@ func writeGenerateConfig(t *testing.T, readLength, reads int) string {
 
 func TestGenerateCommand_NewFlags(t *testing.T) {
 	for _, name := range []string{"seed", "platform", "read-length-dist", "read-length-n50", "read-length-median",
-		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
+		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "illumina-channels", "illumina-homopolymer", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
 		if generateCmd.Flags().Lookup(name) == nil {
 			t.Errorf("generateCmd should have --%s flag", name)
 		}
@@ -282,6 +282,40 @@ func TestGenerate_IlluminaProfileFlag(t *testing.T) {
 	}
 	if _, err := meanQ("novaseq6000-nosuchrun"); err == nil || !strings.Contains(err.Error(), "unknown illumina profile") {
 		t.Errorf("unknown profile: err = %v", err)
+	}
+}
+
+// --illumina-homopolymer reaches the engine: none changes the output (the
+// effect also lowers every cycle's mean fractions by its expected
+// addition), and an unknown value fails.
+func TestGenerate_IlluminaHomopolymerFlag(t *testing.T) {
+	run := func(v string) (string, error) {
+		flags := map[string]string{"config": writeGenerateConfig(t, 150, 500), "stdout": "true", "seed": "3"}
+		if v != "" {
+			flags["illumina-homopolymer"] = v
+		}
+		setGenerateFlags(t, flags)
+		var out bytes.Buffer
+		err := runGenerate(generateCmd, &out)
+		return out.String(), err
+	}
+	def, err := run("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := run("profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := run("none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def != prof || def == none {
+		t.Errorf("output by default and with profile the same: %v; with none: %v", def == prof, def == none)
+	}
+	if _, err := run("gc"); err == nil || !strings.Contains(err.Error(), "unknown illumina homopolymer") {
+		t.Errorf("unknown value: err = %v", err)
 	}
 }
 

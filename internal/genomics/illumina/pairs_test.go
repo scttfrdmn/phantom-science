@@ -74,7 +74,10 @@ func TestPairs_ClassesFollowJoint(t *testing.T) {
 // and of their Q2 + Q11 counts (Phred < 20) within 0.03 of the measured
 // (pair_summary.tsv), where independent mates have none; and each mate
 // keeps its mean quality (within 4 standard errors of the independent
-// draw).
+// draw). Without the homopolymer effect: humanBasesMate's reads have more
+// runs of A or T than the run's (calibration_test.go), which take the
+// mates apart; TestCalibration_HomopolymerReads measures the coupling with
+// it on reads from GRCh38.
 func TestCalibration_MateCouplingMatchesRun(t *testing.T) {
 	forProfiles(t, testMateCoupling)
 }
@@ -99,7 +102,7 @@ func testMateCoupling(t *testing.T, pr *Profile) {
 			if coupled {
 				k[0], k[1] = pr.Pairs.Classes(r.Float64())
 			}
-			for m, p := range []QualityParams{pr.Read1, pr.Read2} {
+			for m, p := range []QualityParams{pr.Read1.WithoutHomopolymer(), pr.Read2.WithoutHomopolymer()} {
 				q := p.QualitiesForClass(r, humanBasesMate(sr, n, m), k[m])
 				var a, b, sq float64
 				for _, v := range q {

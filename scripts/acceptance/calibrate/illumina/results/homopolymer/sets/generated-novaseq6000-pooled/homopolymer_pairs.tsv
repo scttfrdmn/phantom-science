@@ -1,0 +1,3 @@
+pairs	count	lowq30_count_correlation	lowq20_count_correlation
+all	200000	0.551591	0.484063
+free	167436	0.644778	0.581101

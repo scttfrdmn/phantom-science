@@ -1,0 +1,10 @@
+key	value
+pairs_free	504484
+distinct_count_tuples	132368
+loglik_independent	-5357669.867
+loglik_coupled	-5215602.278
+em_iterations	300
+free_reads_r1	548739
+run_reads_r1	38423
+free_reads_r2	547603
+run_reads_r2	38808
