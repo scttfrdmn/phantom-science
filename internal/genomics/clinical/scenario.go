@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/scttfrdmn/phantom-science/internal/genomics"
+	"github.com/scttfrdmn/phantom-science/pkg/types"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,6 +27,9 @@ type PhenotypeSpec struct {
 	HPOTerms       []string            `yaml:"hpo_terms" json:"hpo_terms,omitempty"`
 	ResolvedGene   string              `yaml:"resolved_gene,omitempty" json:"resolved_gene,omitempty"`
 	PlantedVariant *PlantedVariantSpec `yaml:"planted_variant,omitempty" json:"planted_variant,omitempty"`
+	// Sex is the proband's: "female" (the default when empty) or "male"
+	// (#48). A trio's mother is female and its father male.
+	Sex string `yaml:"sex,omitempty" json:"sex,omitempty"`
 }
 
 // PlantedVariantSpec is an explicit variant to plant (overrides HPO resolution).
@@ -111,4 +116,43 @@ func LoadScenario(path string) (*ClinicalScenario, error) {
 		}
 	}
 	return &sc, nil
+}
+
+// memberSexes returns the sex of each member of the scenario (the
+// proband's, and a trio's female mother and male father), and checks that
+// they can carry the planted variant (#48): a variant on chrY outside the
+// pseudoautosomal regions needs no female member, one on chrX outside them
+// is hemizygous in a male proband (zygosity homozygous), and X-linked
+// inheritance in a trio is not modelled.
+func memberSexes(s *ClinicalScenario, v *PlantedVariantSpec) (map[string]string, error) {
+	sex := s.Phenotype.Sex
+	switch sex {
+	case "":
+		sex = types.SexFemale
+	case types.SexFemale, types.SexMale:
+	default:
+		return nil, fmt.Errorf("phenotype sex %q: want female or male", s.Phenotype.Sex)
+	}
+	sexes := map[string]string{"proband": sex}
+	trio := s.Trio != nil && s.Trio.Generate && s.Trio.DeNovo
+	if trio {
+		sexes["mother"], sexes["father"] = types.SexFemale, types.SexMale
+	}
+	where := fmt.Sprintf("%s:%d", v.Chrom, v.Pos)
+	switch genomics.SexChromosome(v.Chrom, v.Pos) {
+	case "Y":
+		for _, m := range []string{"proband", "mother"} {
+			if sexes[m] == types.SexFemale {
+				return nil, fmt.Errorf("planted variant %s is on chrY outside the pseudoautosomal regions, which the female %s does not have: set phenotype sex male, without a trio", where, m)
+			}
+		}
+	case "X":
+		if trio {
+			return nil, fmt.Errorf("planted variant %s is on chrX outside the pseudoautosomal regions: X-linked inheritance in a trio is not modelled; generate the proband alone", where)
+		}
+		if sex == types.SexMale && v.Zygosity != "homozygous" {
+			return nil, fmt.Errorf("planted variant %s is on chrX outside the pseudoautosomal regions, of which the male proband has one copy: set zygosity homozygous (hemizygous)", where)
+		}
+	}
+	return sexes, nil
 }

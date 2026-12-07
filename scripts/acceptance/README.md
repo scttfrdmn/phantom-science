@@ -20,6 +20,7 @@ is missing.
 | `illumina_homopolymer.sh` | Homopolymer effect: the low calls before, inside and after runs of A or T against reads without one, by run length and distance; each profile's fit (additions, strengths, stickiness, the read classes of reads with and without a run, the mates' joint weights) and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-05: results in `calibrate/illumina/results/homopolymer/` (see below) |
 | `illumina_gcquality.sh` | GC quality: the low calls of reads without a run of A or T by their true GC (aligned with minimap2) against reads generated without the effect; each profile's fit of GC-dependent class weights and refinement, the closed loop, and the classifiers on the profiles' runs and the never-fitted ones | #36 | Run 2026-12-06: results in `calibrate/illumina/results/gcquality/` (see below) |
 | `illumina_sources.sh` | Where reads come from: satellite (HSat2/HSat3), telomeric and mitochondrial reads, the depth of chrX and chrY and the 4-mers of the other reads in six runs, against reads generated from GRCh38's primary chromosomes and from T2T-CHM13v2.0; and the classifiers from each reference | #36 | Run 2026-12-06: results in `calibrate/illumina/results/sources/` (see below) |
+| `illumina_composition.sh` | Sample composition: chrX and chrY depth and mitochondrial reads of reads generated from GRCh38 as a female, a male and by length (`--sex none`), against the six runs of `illumina_sources.sh`; the fit of the default mtDNA copy number | #48 | Run 2026-12-07: results in `calibrate/illumina/results/composition/` (see below) |
 | `illumina_names.sh` | Read names: the run identity, tiles, reads per tile and well positions in the names of five NovaSeq 6000 runs, and the well lattice `generate` names reads with | #46 | Run 2026-12-06: results in `calibrate/illumina/results/names/` (see below) |
 | `../fetch-pore-model.sh` | Downloads an ONT k-mer pore model for `signal` | #14 | Used for the end-to-end example below |
 
@@ -863,3 +864,43 @@ an odd sum of its x and y indices, and no name repeats. The runs together
 cover every lattice position. Within a tile the reads of three runs are
 in (tile, row, x) order throughout, ERR15600747's 85 % and
 ERR12737258's 92 %; generated reads are in that order throughout.
+
+## illumina_composition.sh (#48)
+
+```sh
+MMI=reference.mmi scripts/acceptance/illumina_composition.sh hg38.primary.fa chm13.chrM.fa
+```
+
+Needs minimap2, GRCh38's primary chromosomes (as for `illumina_sources.sh`;
+no chrM, so that reads of the built-in rCRS are the mitochondrial ones), and
+the chrM `illumina_sources.sh` matched the runs' reads against (T2T-CHM13's,
+GenBank CP068254.1). `fit_composition.py fit` takes the default profile's
+runs' mitochondrial share from `results/sources/sources_compare.tsv` and
+writes the copy number in `composition_fit.tsv`. 200,000 pairs are then
+generated with `novaseq6000-pooled` (seed 1, 151 cycles, as
+`illumina_sources.sh`'s generated-grch38) with `--sex none`, `female` and
+`male`, aligned to GRCh38 and measured by `illumina_stats.py sources`;
+`fit_composition.py compare` writes `composition_compare.tsv` (the runs'
+values beside them). `TestCalibration_Composition` checks the statements
+below against the tables. A run takes about 15 minutes once the index is
+built.
+
+| Set | chrX | chrY | Mitochondrial reads, read 1 |
+|---|---|---|---|
+| generated, female | 1.008 | 0 | 0.162 % |
+| generated, male | 0.502 | 0.475 | 0.175 % |
+| DRR276626, DRR394916, ERR15600747 (the profile's runs) | 0.489–0.501 | 0.552–0.751 | 0.099–0.301 % |
+| ERR12737258 | 0.481 | 0.531 | 0.019 % |
+| SRR30646135, DRR260182 (no Y) | 1.186, 0.631 | 0.064, 0.082 | 0.347 %, 0.166 % |
+
+The fit: the three runs' mean share 0.169 %, less 0.0005 % from the
+nuclear genome, at a male's GRCh38 nuclear A/C/G/T (5,693,970,154) and
+the rCRS's 16,568, is 580.6 copies per cell. Depths are relative to the
+autosomes, over the `--sex none` set's. The male runs' chrY is 0.06–0.08
+above the generated male's (0.28 in DRR276626), as much as the runs
+without a Y have: not copy number. The `--sex none` set has the reads of
+`illumina_sources.sh`'s generated-grch38 (the same read-source counts); 44
+of its 400,000 reads align to another contig, because minimap2 breaks
+ties between equal hits by read name and #46 changed the names. Its FASTQ
+is byte-identical to the v0.18.0 binary's. `illumina_sources.sh` now
+passes `--sex none`, so that its generated sets stay by length.

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Reads sampled from a whole reference are a sample's (#48). Every contig was sampled by its length, so a generated sample had chrX and chrY at the autosomes' depth (two of each) and no mitochondrial DNA, where six NovaSeq runs have chrX at 0.48–0.50 of the autosomes' depth with a Y and 0.02–0.35 % mitochondrial reads. With `--reference` and no `--region`, and a chrX in the FASTA, each contig is now drawn by its A/C/G/T length times the sample's copies of it: `sample.sex` / `--sex` `female` (the default: two chrX, no chrY) or `male` (one of each), against two of every other contig, and `sample.mito_copies` / `--mito-copies` mitochondrial genomes per cell (default 581) from the reference's chrM, or from the built-in rCRS (NC_012920.1) added as chrM. Default output from such references changes; `--sex none` gives 0.18.0's, byte for byte. A FASTA without a chrX, a `--region` and runs without a reference are unchanged, but a female sample's region cannot be on chrY.
+  - Method: `scripts/acceptance/illumina_composition.sh` and `fit_composition.py`. The copy number is fitted to the mean mitochondrial share of the default profile's three runs (0.169 %; all male) at GRCh38's male nuclear genome. 200,000 pairs generated from GRCh38 as each sex and aligned back: chrX 1.008 (female) and 0.502 (male) of the autosomes' depth, chrY 0 and 0.475, mitochondrial reads 0.162 % and 0.175 %. The male runs' chrY is 0.06–0.08 above the generated male's, as much as the two runs without a Y have (0.06, 0.08): reads that align to chrY whatever the sample, not copy number, and not modelled. Satellite copy number is not modelled either.
+  - With `--variants-sample`, the sex is the VCF sample's when its genotypes outside the pseudoautosomal regions show it (haploid calls: male; heterozygous chrX calls, 10 or more and a fifth of its ALT calls there: female), a set sex they contradict is an error, and a male sample's genotypes on chrX and chrY outside the PARs are planted from haplotype 1, on every read of the one copy.
+  - Scenarios take the proband's sex from `phenotype.sex` (default female; a trio's mother is female and its father male). A planted variant on chrY outside the PARs needs no female member, one on chrX outside them must be homozygous (hemizygous) in a male proband, and X-linked inheritance in a trio is an error rather than an autosomal simulation.
+  - The manifest records the resolved sex and copy number; `verify` regenerates a manifest without them (0.18.0 and earlier) with `--sex none`. `illumina_sources.sh` passes `--sex none`, so its tables stay reproducible.
+
 ## [0.18.0] - 2026-12-06
 
 ### Added

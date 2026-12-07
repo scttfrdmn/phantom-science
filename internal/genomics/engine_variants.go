@@ -88,6 +88,8 @@ type vcfStats struct {
 	unphased skippedAlleles
 	missing  int
 	unplaced int
+	// sex counts the genotypes that show the sample's sex (#48).
+	sex vcfSexEvidence
 }
 
 // isBases reports whether allele is a sequence of A, C, G, T and N (either
@@ -219,6 +221,7 @@ func loadVariantsVCF(path, sample string) ([]VariantRecord, vcfStats, error) {
 			if h1, h2, phased, ok = parseGT(g); !ok {
 				return nil, st, fmt.Errorf("%s: genotype %q of sample %q is not haploid or diploid", where(), g, sample)
 			}
+			st.sex.add(fields[0], pos, g, h1, h2)
 			if h1 < 0 || h2 < 0 {
 				st.missing++
 				h1, h2 = max(h1, 0), max(h2, 0)
@@ -441,7 +444,7 @@ func (e *Engine) loadVariants() {
 			e.varErr = fmt.Errorf("variants: %w", err)
 			return
 		}
-		e.variants = vs
+		e.variants, e.vcfSex = vs, st.sex
 		e.variantsInput = &manifest.Input{Name: filepath.Base(c.VariantsPath), Bytes: n, SHA256: sum}
 		if c.VariantsSample != "" {
 			het, hom := 0, 0
@@ -457,6 +460,7 @@ func (e *Engine) loadVariants() {
 			fmt.Fprintf(e.logw, "   [info] Loaded %d variants from %s\n", len(vs), c.VariantsPath)
 		}
 	}
+	e.applyComposition()
 	if e.ref != nil {
 		if e.refVars, e.varErr = e.referenceVariants(e.variants); e.varErr == nil {
 			e.refVars.report(e)

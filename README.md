@@ -321,11 +321,35 @@ works; prefer the subcommands.
   `--region` and `--variants`) and refuses a FASTA whose sha256 differs.
   Which reference: against six real NovaSeq runs, satellite (HSat2/HSat3)
   reads are 0.05 % of reads from GRCh38's primary chromosomes, 2.4 % from
-  T2T-CHM13v2.0 and 0.86–1.56 % in the runs; neither reference gives the
-  runs' 0.02–0.35 % mitochondrial reads, and every contig is sampled at
-  the autosomes' depth, so a sample has two copies of X and of Y. The
-  classifiers do not move between the two references (#36; see
+  T2T-CHM13v2.0 and 0.86–1.56 % in the runs. The classifiers do not move
+  between the two references (#36; see
   [docs/SCIENTIFIC_VALIDATION.md](docs/SCIENTIFIC_VALIDATION.md)).
+- **Sample composition (since 0.19.0):** reads sampled from a whole
+  `--reference` that has a chrX are a sample's, not the FASTA's one copy
+  of each contig (#48). `--sex female` (the default; `sample.sex`) has two
+  copies of chrX and none of chrY, `--sex male` one of each, against two
+  of every other contig. The sample has `--mito-copies` mitochondrial DNA
+  copies per cell (`sample.mito_copies`; default 581, the mean of the
+  default profile's runs, whose reads are 0.10–0.30 % mitochondrial), from
+  the reference's chrM, or from the built-in rCRS (NC_012920.1, which is
+  UCSC hg38's chrM) added as `chrM` to a reference without one. `--sex
+  none` samples every contig by its length: the output of 0.18.0, byte
+  for byte. With `--variants-sample` the sex is the VCF sample's when its
+  genotypes outside the pseudoautosomal regions show it (haploid calls:
+  male; 10 or more, and a fifth or more, heterozygous chrX calls:
+  female); a set `--sex` they contradict is an error, and a male sample's
+  genotypes on chrX and chrY outside the PARs are planted from haplotype
+  1. A `--region` is one contig and is not changed, but a female sample
+  has no chrY. Measured on GRCh38 against six NovaSeq runs
+  (`scripts/acceptance/illumina_composition.sh`): generated chrX depth
+  1.01 (female) and 0.50 (male) of the autosomes', against the male runs'
+  0.48–0.50; chrY 0 and 0.48, against 0.53–0.56 (0.75 in one) in the male
+  runs and 0.06–0.08 in the two runs without a Y: the runs' chrY has reads
+  that a sample without one has too, which no copy number gives.
+  Mitochondrial reads 0.16 % (female) and 0.18 % (male), the fit's
+  0.17 %; the runs range from 0.02 % to 0.35 %. Satellite copy number is
+  not modelled. Manifests record the sex and copies, and `verify` reads a
+  manifest of 0.18.0 or earlier as `--sex none`.
 - **HMM model:** `--hmm-model-path model.hmm.json`, or
   `--population CEU --model-dir models/` to load `models/CEU.hmm.json`. If a
   configured model is missing or cannot be loaded, `generate` fails before
@@ -688,6 +712,8 @@ phenotype:
   hpo_terms: [HP:0001250, HP:0011972]   # resolves to SLC2A1 chr1:42929242 C>T
   # or: planted_variant: {chrom: chr1, pos: 42929242, ref: C, alt: T,
   #                      zygosity: heterozygous, acmg_class: pathogenic}
+  # sex: male        # the proband's; default female (a trio's mother is
+  #                  # female, its father male)
 sequencer:
   platform: NovaSeq6000
   coverage: 30

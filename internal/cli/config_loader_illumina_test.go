@@ -57,3 +57,39 @@ illumina:
 		}
 	}
 }
+
+// The sample composition (#48) loads from JSON, flat YAML and v1 YAML,
+// where it joins the sample section.
+func TestConfigLoader_SampleComposition(t *testing.T) {
+	files := map[string]string{
+		"c.json": `{"sample_name":"S","read_length":150,"sample":{"sex":"male","mito_copies":200}}`,
+		"flat.yaml": `sample_name: S
+read_length: 150
+sample:
+  sex: male
+  mito_copies: 200
+`,
+		"v1.yaml": `schema_version: "1.0"
+config_type: sequencer
+sample:
+  name: S
+  sex: male
+  mito_copies: 200
+reads:
+  length: 150
+`,
+	}
+	for name, content := range files {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := NewConfigLoader(false).LoadSequencerConfig(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if c.SampleName != "S" || c.Sample.Sex != types.SexMale || c.Sample.MitoCopies == nil || *c.Sample.MitoCopies != 200 {
+			t.Errorf("%s: sample %q, %+v", name, c.SampleName, c.Sample)
+		}
+	}
+}

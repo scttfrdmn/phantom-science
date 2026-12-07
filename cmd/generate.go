@@ -43,6 +43,16 @@ writes a <name>.truth.tsv per batch (read name, contig, 0-based fragment start, 
 fragment length), listed in the manifest with role "truth". --reference cannot be
 combined with an HMM model.
 
+With the whole --reference sampled (no --region) and a chrX in it, the reads are those of
+a sample (#48): --sex female (the default; sample.sex) has two copies of chrX and none of
+chrY, --sex male one of each, against two of every other contig, and the sample has
+--mito-copies mitochondrial DNA copies per cell (sample.mito_copies; default 581, fitted
+to NovaSeq 6000 runs) from the reference's chrM, or from the built-in rCRS (NC_012920.1)
+added as chrM. --sex none samples every contig by its length, as releases before 0.19.0
+did. With --variants-sample, the sex is the VCF sample's when its genotypes outside the
+pseudoautosomal regions show it (haploid calls: male; heterozygous chrX: female), and a
+male sample's genotypes on chrX and chrY outside them are planted from haplotype 1.
+
 --variants (variants_path) plants known variants at their allele frequencies (AF= from
 INFO; default 0.5), in file and --stdout output alike: each read (paired-end: each
 fragment, so both mates) carries a variant's ALT with probability AF. Every ALT of a
@@ -114,6 +124,8 @@ func init() {
 	f.String("region", "", "With --reference: sample reads only from chr:start-end (1-based, inclusive) or a whole contig. Without: place reads in chr:start-end for positioned variants (variants_region)")
 	f.String("reference", "", "Sample reads from this uncompressed reference FASTA (reference_path)")
 	f.String("variants-sample", "", "Plant this VCF sample's phased genotype from --variants (variants_sample): each read or fragment comes from one of its two haplotypes")
+	f.String("sex", "", "Sex of the sample sampled from a whole --reference with a chrX: female (default: two chrX, no chrY), male (one of each) or none (every contig by its length, as before 0.19.0)")
+	f.Int("mito-copies", 0, "Mitochondrial DNA copies per cell of the sample (default 581; 0 for none), with --sex female or male")
 	f.Bool("strict-ref", false, "Fail when a --variants REF does not match the --reference, or a REF or ALT is not a sequence (symbolic, breakend, *) (default: skip and warn)")
 	// --config here shadows the persistent root flag so it shows in the subcommand help.
 	f.String("config", "", "Sequencer configuration file path")
@@ -360,6 +372,13 @@ func applyGenerateFlags(cmd *cobra.Command, config *types.SequencerConfig) error
 	}
 	if set("reference") {
 		config.ReferencePath, _ = flags.GetString("reference")
+	}
+	if set("sex") {
+		config.Sample.Sex, _ = flags.GetString("sex")
+	}
+	if set("mito-copies") {
+		n, _ := flags.GetInt("mito-copies")
+		config.Sample.MitoCopies = &n
 	}
 	if set("strict-ref") {
 		config.StrictRef, _ = flags.GetBool("strict-ref")

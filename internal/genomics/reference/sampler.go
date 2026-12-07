@@ -47,8 +47,8 @@ type Sampler struct {
 	loaded   []loadedSeq
 	loadedBy map[string]int // contig name -> index into loaded
 
-	cum      []int64 // cumulative A/C/G/T counts over loaded, for contig choice
-	minClean int64   // shortest maxClean over loaded
+	cum      []int64 // cumulative weights over loaded, for contig choice
+	minClean int64   // shortest maxClean over loaded with a weight
 }
 
 // loadedSeq is a contig, or the requested part of one, held in memory.
@@ -57,6 +57,9 @@ type loadedSeq struct {
 	offset int64  // 0-based contig coordinate of seq[0]
 	seq    []byte // upper-cased bases
 	acgt   int64  // number of A/C/G/T bases in seq
+	// weight is the sequence's share of fragments: acgt, or acgt times
+	// its copies (WithCopies); 0 excludes it.
+	weight int64
 	// maxClean is the longest run of A/C/G/T, the longest fragment the
 	// sequence can supply.
 	maxClean int64
@@ -148,19 +151,95 @@ func NewSampler(path, region string) (*Sampler, error) {
 		return nil, fmt.Errorf("reference %s contains no bases", path)
 	}
 
-	var total int64
-	s.minClean = -1
-	for _, l := range s.loaded {
-		total += l.acgt
-		s.cum = append(s.cum, total)
-		if s.minClean < 0 || l.maxClean < s.minClean {
-			s.minClean = l.maxClean
-		}
+	for i := range s.loaded {
+		s.loaded[i].weight = s.loaded[i].acgt
 	}
-	if total == 0 {
+	if !s.index() {
 		return nil, fmt.Errorf("reference %s has no A/C/G/T bases in the requested sequence", path)
 	}
 	return s, nil
+}
+
+// index sets the cumulative weights and minClean; false when every weight
+// is 0.
+func (s *Sampler) index() bool {
+	var total int64
+	s.cum, s.minClean = nil, -1
+	for _, l := range s.loaded {
+		total += l.weight
+		s.cum = append(s.cum, total)
+		if l.weight > 0 && (s.minClean < 0 || l.maxClean < s.minClean) {
+			s.minClean = l.maxClean
+		}
+	}
+	return total > 0
+}
+
+// LongestFragment returns the longest fragment Fragment can draw: the
+// longest run of A/C/G/T of a sequence with a weight.
+func (s *Sampler) LongestFragment() int64 {
+	var m int64
+	for _, l := range s.loaded {
+		if l.weight > 0 {
+			m = max(m, l.maxClean)
+		}
+	}
+	return m
+}
+
+// Extra is a sequence of the sample that the FASTA may not hold, such as
+// the mitochondrial genome (WithCopies).
+type Extra struct {
+	Name string
+	Seq  []byte
+}
+
+// WithCopies returns a sampler of the same sequence, and of extra, in
+// which each loaded sequence is chosen with probability proportional to
+// its A/C/G/T length times copies(name), as a sample with those copies of
+// each contig gives reads (#48); copies 0 excludes a contig from Fragment,
+// not from Bases. The extra sequences are added as contigs, upper-cased;
+// one that the FASTA already holds (by name, with or without "chr") is an
+// error. s is not changed.
+func (s *Sampler) WithCopies(copies func(name string) int64, extra ...Extra) (*Sampler, error) {
+	t := *s
+	t.contigs = append([]Contig(nil), s.contigs...)
+	t.loaded = append([]loadedSeq(nil), s.loaded...)
+	t.byName = make(map[string]int, len(s.byName)+len(extra))
+	for k, v := range s.byName {
+		t.byName[k] = v
+	}
+	t.loadedBy = make(map[string]int, len(s.loadedBy)+len(extra))
+	for k, v := range s.loadedBy {
+		t.loadedBy[k] = v
+	}
+	for _, x := range extra {
+		if n, ok := t.resolve(x.Name); ok {
+			return nil, fmt.Errorf("%s: %s already holds %s", x.Name, s.path, n)
+		}
+		seq := make([]byte, len(x.Seq))
+		for i, c := range x.Seq {
+			seq[i] = upperTable[c]
+			if !isLetter[seq[i]] {
+				return nil, fmt.Errorf("%s: byte %q at %d is not a base", x.Name, c, i)
+			}
+		}
+		t.byName[x.Name] = len(t.contigs)
+		t.contigs = append(t.contigs, Contig{Name: x.Name, Length: int64(len(seq))})
+		t.loadedBy[x.Name] = len(t.loaded)
+		t.loaded = append(t.loaded, newLoaded(x.Name, 0, seq))
+	}
+	for i := range t.loaded {
+		c := copies(t.loaded[i].name)
+		if c < 0 || c > 1<<24 {
+			return nil, fmt.Errorf("%s: copies %d outside 0 to %d", t.loaded[i].name, c, 1<<24)
+		}
+		t.loaded[i].weight = t.loaded[i].acgt * c
+	}
+	if !t.index() {
+		return nil, fmt.Errorf("%s: no sequence with A/C/G/T bases has copies", s.path)
+	}
+	return &t, nil
 }
 
 // Contigs returns every sequence in the FASTA, in file order, with its full
@@ -202,8 +281,8 @@ func (s *Sampler) Fragment(r *rand.Rand, n int) (chrom string, start int64, minu
 		var total int64
 		cum = nil
 		for i, l := range s.loaded {
-			if l.maxClean >= n64 {
-				total += l.acgt
+			if l.maxClean >= n64 && l.weight > 0 {
+				total += l.weight
 				cum = append(cum, total)
 				idx = append(idx, i)
 			}
@@ -356,7 +435,15 @@ func (s *Sampler) load(f *os.File, info *ChromosomeInfo, start, end int64) error
 	if err != nil {
 		return err
 	}
-	l := loadedSeq{name: info.Name, offset: start, seq: seq}
+	s.loadedBy[info.Name] = len(s.loaded)
+	s.loaded = append(s.loaded, newLoaded(info.Name, start, seq))
+	return nil
+}
+
+// newLoaded returns seq, upper-cased bases of contig name from offset on,
+// with its A/C/G/T count and runs of other bases.
+func newLoaded(name string, offset int64, seq []byte) loadedSeq {
+	l := loadedSeq{name: name, offset: offset, seq: seq}
 	inRun := false
 	for i, c := range seq {
 		switch {
@@ -380,9 +467,7 @@ func (s *Sampler) load(f *os.File, info *ChromosomeInfo, start, end int64) error
 		prev = l.badEnd[i]
 	}
 	l.maxClean = max(l.maxClean, int64(len(seq))-prev)
-	s.loadedBy[info.Name] = len(s.loaded)
-	s.loaded = append(s.loaded, l)
-	return nil
+	return l
 }
 
 // readBases reads bases [start, end) of a contig from the FASTA via its

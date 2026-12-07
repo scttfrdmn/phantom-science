@@ -51,7 +51,7 @@ func writeGenerateConfig(t *testing.T, readLength, reads int) string {
 
 func TestGenerateCommand_NewFlags(t *testing.T) {
 	for _, name := range []string{"seed", "platform", "read-length-dist", "read-length-n50", "read-length-median",
-		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "illumina-channels", "illumina-homopolymer", "illumina-gc-quality", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
+		"read-length-mean", "read-length-sd", "basecaller-tier", "quality-model", "illumina-profile", "illumina-errors", "illumina-channels", "illumina-homopolymer", "illumina-gc-quality", "insert-size-mean", "insert-size-sd", "compress", "region", "reference", "strict-ref", "sex", "mito-copies", "truth", "total-bases", "total-reads", "workers", "flow-cells", "output"} {
 		if generateCmd.Flags().Lookup(name) == nil {
 			t.Errorf("generateCmd should have --%s flag", name)
 		}

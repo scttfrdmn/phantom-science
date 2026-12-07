@@ -75,6 +75,9 @@ type SampleConfig struct {
 	Name      string `yaml:"name" json:"name"`
 	Lane      int    `yaml:"lane" json:"lane"`
 	OutputDir string `yaml:"output_dir" json:"output_dir"`
+	// Sex and MitoCopies are SequencerConfig.Sample's (#48).
+	Sex        string `yaml:"sex,omitempty" json:"sex,omitempty"`
+	MitoCopies *int   `yaml:"mito_copies,omitempty" json:"mito_copies,omitempty"`
 }
 
 type ReadConfig struct {
@@ -294,9 +297,11 @@ func (old *SequencerConfig) ToV1() *SequencerConfigV1 {
 			FlowCellID:       old.FlowCellID,
 		},
 		Sample: SampleConfig{
-			Name:      old.SampleName,
-			Lane:      old.Lane,
-			OutputDir: old.OutputDir,
+			Name:       old.SampleName,
+			Lane:       old.Lane,
+			OutputDir:  old.OutputDir,
+			Sex:        old.Sample.Sex,
+			MitoCopies: old.Sample.MitoCopies,
 		},
 		Reads: ReadConfig{
 			Length:        old.ReadLength,
@@ -347,6 +352,7 @@ func (v1 *SequencerConfigV1) ToLegacy() *SequencerConfig {
 		SampleName:             v1.Sample.Name,
 		Lane:                   v1.Sample.Lane,
 		OutputDir:              v1.Sample.OutputDir,
+		Sample:                 SampleSpec{Sex: v1.Sample.Sex, MitoCopies: v1.Sample.MitoCopies},
 		ReadLength:             v1.Reads.Length,
 		ReadsPerBatch:          v1.Reads.ReadsPerBatch,
 		BatchInterval:          v1.Reads.BatchInterval,

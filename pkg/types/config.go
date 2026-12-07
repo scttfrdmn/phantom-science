@@ -165,6 +165,14 @@ type SequencerConfig struct {
 	// inserts of 350 ± 50 bases). Rejected when Platform is "ont".
 	Illumina IlluminaSpec `json:"illumina,omitzero" yaml:"illumina,omitempty"`
 
+	// Sample sets the sample's composition (#48): its sex chromosomes and
+	// mitochondrial DNA, for reads sampled from a whole reference genome
+	// (ReferencePath without ReferenceRegion) that has a chrX. The zero
+	// value is a female sample with the default mtDNA copy number. Runs
+	// without a reference, or on a region, are not affected, but for a
+	// region on chrY of a female sample, which is an error.
+	Sample SampleSpec `json:"sample,omitzero" yaml:"sample,omitempty"`
+
 	// Output controls file naming, compression and run summary files.
 	Output OutputSpec `json:"output,omitzero" yaml:"output,omitempty"`
 
@@ -288,6 +296,55 @@ const (
 	DefaultInsertSizeSD    = 100.0
 	maxInsertSizeParameter = 1 << 20
 )
+
+// Sample sexes for SampleSpec.Sex.
+const (
+	SexFemale = "female"
+	SexMale   = "male"
+	// SexNone samples every contig of the reference by its length, as
+	// releases before 0.19.0 did: the sample has the autosomes' depth on
+	// chrX and on chrY, and no mitochondrial DNA but what the reference's
+	// own chrM gives.
+	SexNone = "none"
+	// DefaultSex is the sex of a sample that sets none.
+	DefaultSex = SexFemale
+	// MaxMitoCopies bounds SampleSpec.MitoCopies.
+	MaxMitoCopies = 100000
+)
+
+// SampleSpec is the composition of the sample a run sequences (#48).
+type SampleSpec struct {
+	// Sex is "female" (the default when empty: chrX at two copies, no
+	// chrY), "male" (one chrX, one chrY) or "none" (every contig by its
+	// length, the output of releases before 0.19.0). The autosomes and
+	// other contigs are at two copies. With VariantsSample and Sex empty,
+	// the sex is the VCF sample's when its chrX or chrY genotypes show it,
+	// and a set Sex that they contradict is an error.
+	Sex string `json:"sex,omitempty" yaml:"sex,omitempty"`
+	// MitoCopies is the sample's mitochondrial DNA copies per cell (nil:
+	// the default fitted to NovaSeq 6000 runs; 0: none). Reads come from
+	// the reference's chrM (or MT), or from the built-in revised Cambridge
+	// Reference Sequence when the reference has none. Needs Sex female or
+	// male.
+	MitoCopies *int `json:"mito_copies,omitempty" yaml:"mito_copies,omitempty"`
+}
+
+// Validate checks the sample composition settings.
+func (s SampleSpec) Validate() error {
+	switch s.Sex {
+	case "", SexFemale, SexMale:
+	case SexNone:
+		if s.MitoCopies != nil {
+			return fmt.Errorf("sample mito_copies needs sex female or male, not none")
+		}
+	default:
+		return fmt.Errorf("unknown sample sex %q: want female, male or none", s.Sex)
+	}
+	if s.MitoCopies != nil && (*s.MitoCopies < 0 || *s.MitoCopies > MaxMitoCopies) {
+		return fmt.Errorf("sample mito_copies %d outside 0 to %d", *s.MitoCopies, MaxMitoCopies)
+	}
+	return nil
+}
 
 // IlluminaSpec configures the Illumina read model.
 type IlluminaSpec struct {

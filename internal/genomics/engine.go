@@ -86,8 +86,10 @@ type Engine struct {
 	variants      []VariantRecord
 	variantsInput *manifest.Input
 	varRegion     *GenomicRegion
-	refVars       *refVariants
-	varErr        error
+	// vcfSex is what the VCF sample's genotypes show of its sex (#48).
+	vcfSex  vcfSexEvidence
+	refVars *refVariants
+	varErr  error
 
 	// inputs are the run's other input files as the manifest records them,
 	// hashed once (inputsOnce); inputsErr records a file that could not be

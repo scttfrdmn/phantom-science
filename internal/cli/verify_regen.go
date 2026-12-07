@@ -643,6 +643,11 @@ func manifestCandidate(path string) (*candidate, error) {
 	c := &candidate{config: m.Config, fromManifest: true, manifestPath: path, tool: m.Tool, inputs: runInputs{
 		variants: m.Variants, reference: m.Reference, model: m.HMMModel, readLengths: m.ReadLengths,
 	}}
+	if c.config.Sample.Sex == "" {
+		// Recorded by a release before 0.19.0, which sampled every contig
+		// by its length (#48); runs since record the sex they resolved.
+		c.config.Sample.Sex = types.SexNone
+	}
 	switch fp := m.Fingerprint; {
 	case fp != nil && fp.Scheme == fingerprinting.KeyedSeedScheme:
 		c.keyed, c.customer, c.dataset, c.salt = true, fp.Customer, fp.Dataset, fp.Salt

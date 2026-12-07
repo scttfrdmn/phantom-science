@@ -1,0 +1,15 @@
+statistic	value
+runs	DRR276626,DRR394916,ERR15600747
+mitochondrial_DRR276626	0.0029725
+mitochondrial_DRR394916	0.00115
+mitochondrial_ERR15600747	0.0009525
+mitochondrial_generated_none	5e-06
+mitochondrial_target	0.00168667
+acgt_autosomes	2756331041
+acgt_chrX	154893029
+acgt_chrY	26415043
+acgt_chrM	16568
+nuclear_male	5693970154
+nuclear_female	5822448140
+mito_copies	580.641
+mito_copies_rounded	581

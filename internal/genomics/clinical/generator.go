@@ -126,6 +126,11 @@ func (g *ScenarioGenerator) Run(ctx context.Context, scenario *ClinicalScenario)
 		}
 	}
 
+	sexes, err := memberSexes(scenario, spec)
+	if err != nil {
+		return nil, err
+	}
+
 	// 2. The ±25 kb window around the variant (inside the contig, with a
 	// reference).
 	region, refContig, err := g.scenarioRegion(spec)
@@ -233,6 +238,7 @@ func (g *ScenarioGenerator) Run(ctx context.Context, scenario *ClinicalScenario)
 	} else {
 		// 5. Proband only: the engine plants the variant by coordinate.
 		opts := genomics.GenerateOpts{Variants: []genomics.VariantRecord{varRecord}}
+		cfg.Sample.Sex = sexes["proband"]
 		if g.referencePath != "" {
 			cfg.ReferencePath = g.referencePath
 			cfg.ReferenceRegion = fmt.Sprintf("%s:%d-%d", refContig, region.Start+1, region.End)
@@ -696,6 +702,7 @@ func (g *ScenarioGenerator) writeMemberReads(cfg types.SequencerConfig, tp *trio
 	// synthetic window.
 	mc.HMMModelPath, mc.ModelDir = "", ""
 	mc.Seed = memberSeed(tp.runSeed, member)
+	mc.Sample = types.SampleSpec{} // the haplotypes are the window's two copies
 	return g.writeReads(mc, genomics.GenerateOpts{}, member, out, rec)
 }
 

@@ -122,6 +122,9 @@ func (e *Engine) checkExtensions() error {
 	if e.varErr != nil {
 		return e.varErr
 	}
+	if err := e.config.Sample.Validate(); err != nil {
+		return fmt.Errorf("sample: %w", err)
+	}
 	if err := e.checkScale(); err != nil {
 		return err
 	}

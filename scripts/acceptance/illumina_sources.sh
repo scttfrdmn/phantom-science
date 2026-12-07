@@ -161,7 +161,8 @@ done
 echo "Building phantom-science ..."
 CGO_ENABLED=0 go build -o "$work/phantom-science" .
 # simulate NAME REFERENCE: PAIRS pairs with novaseq6000-pooled at 151
-# cycles, measured into RESULTS/sets/NAME.
+# cycles, every contig by its length (--sex none; illumina_composition.sh
+# measures the sample composition of #48), measured into RESULTS/sets/NAME.
 simulate() {
 	local out="$work/gen/$1"
 	rm -rf "$out"
@@ -169,7 +170,7 @@ simulate() {
 	printf '{"sample_name":"gen","lane":1,"read_length":151,"reads_per_batch":%s,"total_batches":1,"paired_end":true}\n' "$pairs" >"$out/config.json"
 	echo "Generating $pairs pairs from $(basename "$2") ..."
 	"$work/phantom-science" generate --config "$out/config.json" --reference "$2" --illumina-profile novaseq6000-pooled \
-		--seed "$seed" --output "$out/fastq" >"$out/generate.log" 2>&1 || die "generate from $2 failed; see $out/generate.log"
+		--sex none --seed "$seed" --output "$out/fastq" >"$out/generate.log" 2>&1 || die "generate from $2 failed; see $out/generate.log"
 	measure "$1" "$out/fastq/gen_S1_L001_R1_001.fastq" "$out/fastq/gen_S1_L001_R2_001.fastq"
 	printf '%s\t\t\tgenerated, novaseq6000-pooled, from %s (seed %s)\t\t151\t%s\t%s\t%s\n' "$1" "$(basename "$2")" "$seed" "$pairs" \
 		"$(md5of "$out/fastq/gen_S1_L001_R1_001.fastq")" "$(md5of "$out/fastq/gen_S1_L001_R2_001.fastq")" >>"$results/runs.tsv"

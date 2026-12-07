@@ -383,3 +383,69 @@ func TestGenerate_ManifestHasNoLocalPaths(t *testing.T) {
 		t.Errorf("verify without --reference: err = %v", err)
 	}
 }
+
+// --sex and --mito-copies (#48) reach the engine: the manifest records the
+// sample they set, and the reads are another sample's; a bad sex is an
+// error before anything is written.
+func TestGenerate_SampleFlags(t *testing.T) {
+	r := rand.New(rand.NewPCG(48, 48))
+	var buf bytes.Buffer
+	for _, c := range []struct {
+		name string
+		n    int
+	}{{"chr1", 8000}, {"chrX", 8000}, {"chrY", 4000}} {
+		b := make([]byte, c.n)
+		for i := range b {
+			b[i] = "ACGT"[r.IntN(4)]
+		}
+		buf.WriteString(">" + c.name + "\n" + string(b) + "\n")
+	}
+	ref := filepath.Join(t.TempDir(), "sex.fa")
+	if err := os.WriteFile(ref, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Each run is a subtest: setGenerateFlags restores the flags when it
+	// ends.
+	run := func(flags map[string]string) (m *manifest.Manifest, r1 []byte, err error) {
+		t.Helper()
+		t.Run(fmt.Sprint(flags), func(t *testing.T) { m, r1, err = runSample(t, ref, flags) })
+		return m, r1, err
+	}
+	male, maleReads, err := run(map[string]string{"sex": "male", "mito-copies": "0"})
+	if err != nil || male.Config.Sample.Sex != "male" || male.Config.Sample.MitoCopies == nil || *male.Config.Sample.MitoCopies != 0 {
+		t.Fatalf("--sex male --mito-copies 0: %v, %+v", err, male)
+	}
+	female, femaleReads, err := run(map[string]string{})
+	if err != nil || female.Config.Sample.Sex != "female" || *female.Config.Sample.MitoCopies != 581 {
+		t.Fatalf("default: %v, %+v", err, female.Config.Sample)
+	}
+	if bytes.Equal(maleReads, femaleReads) {
+		t.Error("male and female samples gave the same reads")
+	}
+	for _, flags := range []map[string]string{{"sex": "XY"}, {"sex": "none", "mito-copies": "10"}, {"mito-copies": "-1"}} {
+		if _, _, err := run(flags); err == nil || !strings.Contains(err.Error(), "sample") {
+			t.Errorf("%v: err = %v", flags, err)
+		}
+	}
+}
+
+// runSample generates with the sample flags from the FASTA ref and returns
+// the manifest and the first R1 file.
+func runSample(t *testing.T, ref string, flags map[string]string) (*manifest.Manifest, []byte, error) {
+	cfg := writePairedConfig(t, "")
+	out := filepath.Join(filepath.Dir(cfg), "out")
+	flags["config"], flags["reference"], flags["seed"], flags["output"] = cfg, ref, "5", out
+	setGenerateFlags(t, flags)
+	if err := runGenerate(generateCmd, io.Discard); err != nil {
+		return nil, nil, err
+	}
+	m, err := manifest.Read(filepath.Join(out, manifest.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, err := os.ReadFile(filepath.Join(out, "REF_S1_L001_R1_001.fastq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, r1, nil
+}

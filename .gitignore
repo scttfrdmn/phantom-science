@@ -143,6 +143,8 @@ models/
 *.fasta
 *.fasta.gz
 *.fa
+# The built-in rCRS (internal/genomics/reference.RCRS), embedded.
+!internal/genomics/reference/rcrs.fa
 *.fa.gz
 *.fastq
 *.fastq.gz
