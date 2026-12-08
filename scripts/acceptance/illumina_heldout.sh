@@ -17,9 +17,9 @@
 #      submitted as FASTQ, in instrument order, is streamed from ENA either
 #      way; the ENA metadata and sampling of each run are recorded); a run
 #      of another instrument than INSTRUMENT, or whose
-#      first 10,000 quality lines are not binned qualities, is rejected:
-#      3 to MAX_BINS values, and on NovaSeq 6000 only '#', ',', ':', 'F'
-#      (SRA-Lite runs have only '?' and '$');
+#      first 10,000 quality lines do not have 3 to MAX_BINS values (and on
+#      NovaSeq 6000 only '#', ',', ':', 'F'), is rejected (SRA-Lite runs
+#      have only '?' and '$'; HiSeq 2000 runs 38 values, MAX_BINS=41);
 #   2. cmd/run_e2e_tests -platforms novaseq -reference REFERENCE
 #      -illumina-profile P on each run for each profile P, paired
 #      (-real-fastq2): real vs real (alternate halves) and real vs the
@@ -193,7 +193,7 @@ for acc in "${runs[@]}"; do
 		if [[ "$instrument" == "Illumina NovaSeq 6000" ]]; then
 			[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
 		fi
-		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins binned values"
+		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins values"
 		alpha+=("$a")
 	done
 	len="$(awk 'NR % 4 == 2 { print length($0) }' "$work/reads/${acc}_1.fastq" | sort -n | uniq | tr '\n' ',' | sed 's/,$//')"
@@ -285,7 +285,7 @@ python3 -I "$compare" structure "$results" "$work/stats" "$prof_list" "${models[
 	printf 'instrument\t%s\n' "$instrument"
 	printf 'sampling\t%s\n' "$sampling"
 	printf 'seed\t%s\n' "$seed"
-	printf 'model_reads\trun_e2e_tests -platforms novaseq -reference -illumina-profile P -real-fastq RUN (paired, binned model, the profile'"'"'s insert sizes), %s pairs; generated-P against the run of P\n' "$pairs"
+	printf 'model_reads\trun_e2e_tests -platforms novaseq -reference -illumina-profile P -real-fastq RUN (paired, the profile'"'"'s quality model and insert sizes), %s pairs; generated-P against the run of P\n' "$pairs"
 	printf 'reference\t%s\n' "$(basename "$ref")"
 	printf 'reference_sequences\t%s\n' "$(wc -l <"$ref.fai" | tr -d ' ')"
 	printf 'aligner\tminimap2 %s (-ax sr --MD)\n' "$(minimap2 --version)"
