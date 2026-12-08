@@ -269,9 +269,9 @@ func (l *LatentQuality) qualities(r *rand.Rand, bins []byte, seq []byte, n int, 
 		g = detmath.NormFloat64(r)
 		h = float64(l.SlopeCorr*g) + float64(math.Sqrt(1-float64(l.SlopeCorr*l.SlopeCorr))*detmath.NormFloat64(r))
 	}
-	// math.Erfinv(2p − 1)·√2 is Φ⁻¹(p); the conversion keeps 2p − 1 from
-	// being fused (internal/fmacheck)
-	capped := l.TopCap > 0 && g < float64(math.Sqrt2*math.Erfinv(float64(2*l.TopCap)-1))
+	// g < Φ⁻¹(TopCap) as Φ(g) = Erfc(−g/√2)/2 < TopCap: detmath.Erfc gives
+	// the same bits on every CPU, math.Erfinv does not (internal/fmacheck)
+	capped := l.TopCap > 0 && float64(detmath.Erfc(-g/math.Sqrt2)/2) < l.TopCap
 	tail := n
 	if l.TailRate > 0 {
 		u := d.Tail
