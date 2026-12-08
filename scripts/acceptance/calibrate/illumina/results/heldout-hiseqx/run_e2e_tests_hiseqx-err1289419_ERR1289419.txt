@@ -1,52 +1,63 @@
-E2E measurements: 1 platform(s), base seed 1, 37.2s
-Generated bases: reference /Volumes/External HD/tmp/ps-39/ref/hg38.primary.fa
+E2E measurements: 1 platform(s), base seed 1, 83.2s
+Generated bases: reference /Users/scttfrdmn/.xtmp/ps39/hg38.primary.fa
 Illumina profile: hiseqx-err1289419
 
 READS (computed from the generated FASTQ)
 ----------------------------------------------------------------------------------------------------
 Platform                   Reads       Bases   MeanLen  MinLen  MaxLen     N50   MeanQ     GC
 ----------------------------------------------------------------------------------------------------
-illumina_novaseq_6000       1000      150000     150.0     150     150     150   39.99 0.4114
+illumina_novaseq_6000       1000      150000     150.0     150     150     150   39.99 0.4103
 
-REAL VERSUS GENERATED (/Volumes/External HD/tmp/ps-39/heldout/reads/ERR1289419_1.fastq + /Volumes/External HD/tmp/ps-39/heldout/reads/ERR1289419_2.fastq; generated from reference /Volumes/External HD/tmp/ps-39/ref/hg38.primary.fa)
+CLASSIFIER CALIBRATION (half of each set held out)
+null: two independent draws, pass within 0.5 ± 4σ; GC: second draw skewed to GC 0.70; quality: second draw with the other quality model
+controls pass above 0.90: sequence on GC, quality on quality, combined on both
 ----------------------------------------------------------------------------------------------------
-illumina_novaseq_6000: 200000 real pairs (mean Q 40.01, GC 0.4116), 200000 generated (mean Q 40.08, GC 0.4096, 151 bp)
-  read 2: real mean Q 36.83, GC 0.4134; generated mean Q 37.23, GC 0.4117
+Platform                 Features  Reads/set  Holdout      Null accuracy             GC  Quality      
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000    sequence     200000   200000   0.4982 ±  0.0045  PASS   0.9723   0.5071  PASS
+illumina_novaseq_6000    quality      200000   200000   0.5020 ±  0.0045  PASS   0.5383   1.0000  PASS
+illumina_novaseq_6000    combined     200000   200000   0.5020 ±  0.0045  PASS   0.9812   1.0000  PASS
+illumina_novaseq_6000    pair         200000   200000   0.5002 ±  0.0045  PASS   0.5589   1.0000  PASS
+
+REAL VERSUS GENERATED (/Users/scttfrdmn/.xtmp/ps39/hoX/reads/ERR1289419_1.fastq + /Users/scttfrdmn/.xtmp/ps39/hoX/reads/ERR1289419_2.fastq; generated from reference /Users/scttfrdmn/.xtmp/ps39/hg38.primary.fa)
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000: 200000 real pairs (mean Q 40.01, GC 0.4116), 200000 generated (mean Q 40.02, GC 0.4097, 151 bp)
+  read 2: real mean Q 36.83, GC 0.4134; generated mean Q 36.93, GC 0.4117
   Read Features  Classifier                Holdout       Real vs real        Holdout  Real vs generated
-  1    sequence  multinomial naive Bayes    100000   0.4980 ±  0.0063  PASS   200000   0.5091 ±  0.0045
-  1    quality   logistic regression        100000   0.4980 ±  0.0063  PASS   200000   0.6849 ±  0.0045
-  1    combined  stacked NB score + LR      100000   0.4982 ±  0.0063  PASS   200000   0.6847 ±  0.0045
-  2    sequence  multinomial naive Bayes    100000   0.4958 ±  0.0063  PASS   200000   0.5093 ±  0.0045
-  2    quality   logistic regression        100000   0.5018 ±  0.0063  PASS   200000   0.8290 ±  0.0045
-  2    combined  stacked NB score + LR      100000   0.5027 ±  0.0063  PASS   200000   0.8289 ±  0.0045
-  pair pair      logistic regression        100000   0.5000 ±  0.0063  PASS   200000   0.8637 ±  0.0045
+  1    sequence  multinomial naive Bayes    100000   0.4980 ±  0.0063  PASS   200000   0.5070 ±  0.0045
+  1    quality   logistic regression        100000   0.4980 ±  0.0063  PASS   200000   0.5867 ±  0.0045
+  1    combined  stacked NB score + LR      100000   0.4982 ±  0.0063  PASS   200000   0.5851 ±  0.0045
+  2    sequence  multinomial naive Bayes    100000   0.4958 ±  0.0063  PASS   200000   0.5087 ±  0.0045
+  2    quality   logistic regression        100000   0.5018 ±  0.0063  PASS   200000   0.6170 ±  0.0045
+  2    combined  stacked NB score + LR      100000   0.5027 ±  0.0063  PASS   200000   0.6158 ±  0.0045
+  pair pair      logistic regression        100000   0.5000 ±  0.0063  PASS   200000   0.6376 ±  0.0045
   Features separating real (a) from generated (b), by effect size (b−a)/SD on the training reads:
     1    sequence  CGTT                               real    0.00061  generated    0.00069  d  +0.041
-    1    sequence  CCCC                               real    0.00341  generated    0.00307  d  -0.041
-    1    sequence  GAAA                               real    0.00735  generated    0.00763  d  +0.032
-    1    sequence  AACG                               real    0.00062  generated    0.00069  d  +0.032
-    1    sequence  AGAA                               real    0.00767  generated    0.00793  d  +0.030
-    1    quality   lowq_tail_run(Q<20)                real    0.16261  generated    0.07212  d  -0.139
-    1    quality   mean_qual_block_10/10              real   37.93623  generated   38.63070  d  +0.129
-    1    quality   qual_change_frac                   real    0.19084  generated    0.21011  d  +0.097
-    1    quality   qual_frac_Q0                       real    0.00020  generated    0.00040  d  +0.092
-    1    quality   n_frac                             real    0.00020  generated    0.00040  d  +0.092
-    2    sequence  CCCC                               real    0.00389  generated    0.00315  d  -0.078
-    2    sequence  CGCC                               real    0.00117  generated    0.00100  d  -0.048
-    2    sequence  CGGC                               real    0.00090  generated    0.00077  d  -0.045
-    2    sequence  CCGC                               real    0.00094  generated    0.00079  d  -0.043
-    2    sequence  GCGG                               real    0.00093  generated    0.00079  d  -0.043
-    2    quality   mean_qual_block_10/10              real   30.75538  generated   33.41339  d  +0.353
-    2    quality   lowq_tail_run(Q<20)                real    0.80165  generated    0.30248  d  -0.285
-    2    quality   qual_change_frac                   real    0.37793  generated    0.41804  d  +0.218
-    2    quality   mean_qual_block_9/10               real   33.25972  generated   34.45927  d  +0.167
-    2    quality   mean_qual_T                        real   36.29434  generated   37.00620  d  +0.148
-    pair pair      r2:mean_qual_block_10/10           real   30.75538  generated   33.41339  d  +0.353
-    pair pair      r2:lowq_tail_run(Q<20)             real    0.80165  generated    0.30248  d  -0.285
-    pair pair      r2:qual_change_frac                real    0.37793  generated    0.41804  d  +0.218
-    pair pair      r2:mean_qual_block_9/10            real   33.25972  generated   34.45927  d  +0.167
-    pair pair      r2:mean_qual_T                     real   36.29434  generated   37.00620  d  +0.148
+    1    sequence  CCCC                               real    0.00341  generated    0.00308  d  -0.040
+    1    sequence  AACG                               real    0.00062  generated    0.00069  d  +0.034
+    1    sequence  AGAA                               real    0.00767  generated    0.00791  d  +0.028
+    1    sequence  TATA                               real    0.00554  generated    0.00581  d  +0.025
+    1    quality   lowq_runs_per_100bp(Q<20)          real    1.31740  generated    1.16148  d  -0.058
+    1    quality   lowq_longest_run(Q<20)             real    0.76930  generated    0.86659  d  +0.054
+    1    quality   mean_qual_A                        real   39.97874  generated   40.10573  d  +0.042
+    1    quality   lowq_tail_run(Q<20)                real    0.16261  generated    0.20378  d  +0.041
+    1    quality   mean_qual_T                        real   39.78306  generated   39.87495  d  +0.029
+    2    sequence  CCCC                               real    0.00389  generated    0.00320  d  -0.073
+    2    sequence  GCCC                               real    0.00304  generated    0.00280  d  -0.045
+    2    sequence  CGCC                               real    0.00117  generated    0.00103  d  -0.041
+    2    sequence  CCGC                               real    0.00094  generated    0.00081  d  -0.040
+    2    sequence  GCGG                               real    0.00093  generated    0.00080  d  -0.039
+    2    quality   lowq_runs_per_100bp(Q<20)          real    3.91654  generated    3.50823  d  -0.086
+    2    quality   mean_qual_A                        real   36.58498  generated   36.98437  d  +0.078
+    2    quality   mean_qual_T                        real   36.29434  generated   36.66366  d  +0.069
+    2    quality   qual_change_frac                   real    0.37793  generated    0.36872  d  -0.047
+    2    quality   lowq_longest_run(Q<20)             real    2.44120  generated    2.59734  d  +0.042
+    pair pair      r2:lowq_runs_per_100bp(Q<20)       real    3.91654  generated    3.50823  d  -0.086
+    pair pair      r2:mean_qual_A                     real   36.58498  generated   36.98437  d  +0.078
+    pair pair      r2:mean_qual_T                     real   36.29434  generated   36.66366  d  +0.069
+    pair pair      r1:lowq_runs_per_100bp(Q<20)       real    1.31740  generated    1.16148  d  -0.058
+    pair pair      r1:lowq_longest_run(Q<20)          real    0.76930  generated    0.86659  d  +0.054
 
 Failures: 0
-wrote /Volumes/External HD/tmp/ps-39/heldout/e2e/hiseqx-err1289419_ERR1289419/e2e_results.json
-wrote /Volumes/External HD/tmp/ps-39/heldout/e2e/hiseqx-err1289419_ERR1289419/e2e_summary.csv
+wrote /Users/scttfrdmn/.xtmp/ps39/hoX/e2e/hiseqx-err1289419_ERR1289419/e2e_results.json
+wrote /Users/scttfrdmn/.xtmp/ps39/hoX/e2e/hiseqx-err1289419_ERR1289419/e2e_summary.csv
