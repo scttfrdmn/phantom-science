@@ -114,7 +114,7 @@ func TestCalibration_GCBiasIsTheFit(t *testing.T) {
 		keep[r["profile"]] = append(keep[r["profile"]], num(t, r["keep"]))
 		shipped[r["profile"]] = r["shipped"] == "yes"
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		want, ok := keep[p.Name]
 		if !ok {
 			t.Errorf("%s: not in gc_fit.tsv", p.Name)
@@ -151,7 +151,7 @@ func TestCalibration_GCClosedLoop(t *testing.T) {
 			own[[2]string{r["profile"], r["set"]}] = num(t, r["tvd_own_runs"])
 		}
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		before, ok1 := own[[2]string{p.Name, "nobias"}]
 		after, ok2 := own[[2]string{p.Name, "generated"}]
 		if !ok1 || !ok2 {
@@ -186,7 +186,7 @@ func TestCalibration_GCHeldOutDecision(t *testing.T) {
 			with[r["bias"]][r["run"]] = num(t, r["tvd"])
 		}
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		runs, ok := with[p.Name]
 		if !ok {
 			continue

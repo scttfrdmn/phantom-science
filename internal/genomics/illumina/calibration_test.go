@@ -40,19 +40,31 @@ func profileResults(p *Profile) string {
 	return filepath.Join(resultsRoot, "profiles", p.Run.Accession)
 }
 
-// forProfiles runs f for every profile as a subtest named after it, with
-// resultsDir, cur and the measured read cells (loadReadCells) of that
-// profile.
+// forProfiles runs f for every binned profile (the latent ones have
+// their own tests, latent_calibration_test.go) as a subtest named after
+// it, with resultsDir, cur and the measured read cells (loadReadCells) of
+// that profile.
 func forProfiles(t *testing.T, f func(t *testing.T, p *Profile)) {
 	t.Helper()
 	defer func() { resultsDir, cur = resultsRoot, &profileDRR276626 }()
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			resultsDir, cur = profileResults(p), p
 			loadReadCells(t)
 			f(t, p)
 		})
 	}
+}
+
+// binnedProfiles returns the profiles of the binned model (read classes).
+func binnedProfiles() []*Profile {
+	var out []*Profile
+	for _, p := range profiles {
+		if p.Read1.Latent == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // readTSV returns the rows of a results table as maps from column name.
@@ -108,7 +120,11 @@ type realMate struct {
 	meanQ, q30 float64
 }
 
-func loadReal(t *testing.T, bins []byte) [2]realMate {
+func loadReal(t *testing.T, bins []byte) [2]realMate { return loadRealWith(t, bins, true) }
+
+// loadRealWith is loadReal, the per-read composition (read_composition.tsv,
+// lowCDF) only with composition.
+func loadRealWith(t *testing.T, bins []byte, composition bool) [2]realMate {
 	nb := len(bins)
 	var m [2]realMate
 	for _, r := range readTSV(t, "cycle_quals.tsv") {
@@ -120,23 +136,25 @@ func loadReal(t *testing.T, bins []byte) [2]realMate {
 		}
 		m[i].perCycle = append(m[i].perCycle, f)
 	}
-	counts := [2][]float64{make([]float64, 302), make([]float64, 302)}
-	for _, r := range readTSV(t, "read_composition.tsv") {
-		i := int(num(t, r["mate"])) - 1
-		k := 0.0
-		for _, q := range bins[:nb-1] {
-			k += count(t, r["n_Q"+strconv.Itoa(int(q))])
+	if composition {
+		counts := [2][]float64{make([]float64, 302), make([]float64, 302)}
+		for _, r := range readTSV(t, "read_composition.tsv") {
+			i := int(num(t, r["mate"])) - 1
+			k := 0.0
+			for _, q := range bins[:nb-1] {
+				k += count(t, r["n_Q"+strconv.Itoa(int(q))])
+			}
+			counts[i][int(k)] += num(t, r["reads"])
 		}
-		counts[i][int(k)] += num(t, r["reads"])
-	}
-	for i := range m {
-		total, acc := 0.0, 0.0
-		for _, v := range counts[i] {
-			total += v
-		}
-		for _, v := range counts[i] {
-			acc += v
-			m[i].lowCDF = append(m[i].lowCDF, acc/total)
+		for i := range m {
+			total, acc := 0.0, 0.0
+			for _, v := range counts[i] {
+				total += v
+			}
+			for _, v := range counts[i] {
+				acc += v
+				m[i].lowCDF = append(m[i].lowCDF, acc/total)
+			}
 		}
 	}
 	from, same := [2][]float64{make([]float64, nb), make([]float64, nb)}, [2][]float64{make([]float64, nb), make([]float64, nb)}

@@ -151,8 +151,8 @@ type readPipeline struct {
 	// with the errors, before its qualities are drawn.
 	indels *illumina.IndelModel
 	// heads are the profile's head cycles of read 1 and read 2
-	// (illumina.QualityParams.Head, #39), whose qualities indel errors
-	// keep.
+	// (illumina.QualityParams.HeadCycles, #39), whose qualities indel
+	// errors keep.
 	heads    [2]int
 	header   func(r *rand.Rand, rec *seqread.Record) (string, string)
 	observer ReadObserver
@@ -257,7 +257,7 @@ func (e *Engine) newPipeline(opts GenerateOpts, obs ReadObserver) (*readPipeline
 		if err != nil {
 			return nil, err
 		}
-		p.heads = [2]int{len(prof.Read1.Head), len(prof.Read2.Head)}
+		p.heads = [2]int{prof.Read1.HeadCycles(), prof.Read2.HeadCycles()}
 	}
 	if p.header, err = e.headerFormatter(); err != nil {
 		return nil, err

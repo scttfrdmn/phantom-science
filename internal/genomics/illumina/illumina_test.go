@@ -105,7 +105,7 @@ func TestPooledProfile(t *testing.T) {
 // bin average to 1, so the class mixture has the mean per-cycle fractions
 // (every profile); the parts of every profile agree on its bins.
 func TestQualityParams_ClassesNormalised(t *testing.T) {
-	for _, pr := range profiles {
+	for _, pr := range binnedProfiles() {
 		if err := pr.Validate(); err != nil {
 			t.Errorf("%s: %v", pr.Name, err)
 			continue
@@ -304,7 +304,7 @@ func TestQualities_FrequenciesMatchTarget(t *testing.T) {
 		p QualityParams
 		n int
 	}{{Read1, 151}, {Read2, 151}, {Read2, 251}}
-	for _, pr := range profiles {
+	for _, pr := range binnedProfiles() {
 		if !slices.Equal(pr.Bins(), NovaSeqBins) {
 			tcs = append(tcs, struct {
 				p QualityParams

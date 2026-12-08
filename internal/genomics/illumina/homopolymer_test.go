@@ -497,7 +497,7 @@ func TestCalibration_HomopolymerIsTheFit(t *testing.T) {
 		fits[r["profile"]] = append(fits[r["profile"]], r)
 	}
 	near := func(got, want float64) bool { return math.Abs(got-want) <= 5e-6*math.Max(1, math.Abs(want)) }
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		rows, ok := fits[p.Name]
 		if !ok {
 			if p.Read1.Homopolymer != nil || p.Read2.Homopolymer != nil {
@@ -643,7 +643,7 @@ func TestCalibration_HomopolymerClosedLoop(t *testing.T) {
 		return true
 	}
 	cols := []string{"add_q11", "add_q25"}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if p.Read1.Homopolymer == nil {
 			continue
 		}
@@ -755,7 +755,7 @@ func TestCalibration_HomopolymerReads(t *testing.T) {
 		}
 		rows[key{r["profile"], r["kind"], r["mate"], r["statistic"], k}] = num(t, r["value"])
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if p.Read1.Homopolymer == nil {
 			continue
 		}

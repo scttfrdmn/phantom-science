@@ -18,8 +18,10 @@
 # 95 % intervals (indel_*.tsv). Steps:
 #   1. the first PAIRS read pairs of each run of RUNS and HELDOUT are
 #      streamed from ENA (SAMPLING=cram: taken from windows of the run's
-#      submitted CRAM, illumina_sample_cram.sh, #39; binned qualities
-#      checked, as in illumina_calibrate.sh), aligned with minimap2 -ax sr
+#      submitted CRAM, illumina_sample_cram.sh, #39; SAMPLING=sra: from
+#      windows of its NCBI SRA spots, illumina_sample_sra.sh, for runs
+#      whose ENA FASTQ is in coordinate order; the number of quality
+#      values checked, as in illumina_calibrate.sh), aligned with minimap2 -ax sr
 #      --MD and measured into RESULTS/RUN;
 #   2. the pool: the first POOL_PAIRS pairs of each run of POOL, measured
 #      together into RESULTS/pooled (the runs of novaseq6000-pooled);
@@ -58,9 +60,9 @@
 #   RECOVERY   ["novaseq6000-err15600747=2000000"; "" to fit without it]
 #   SEED [30]  THREADS [8]
 #   INSTRUMENT [Illumina NovaSeq 6000]  MAX_BINS [8]
-#   SAMPLING   [head: the first pairs of the ENA FASTQ] or cram (a run's
-#              pool pairs are then its own sample, not its first pairs:
-#              POOL_PAIRS must equal its PAIRS)
+#   SAMPLING   [head: the first pairs of the ENA FASTQ], cram or sra (a
+#              run's pool pairs are then its own sample, not its first
+#              pairs: POOL_PAIRS must equal its PAIRS)
 #   BINS       [2,11,25,37] the runs' quality values (fit_indels.py)
 #   RESULTS    [scripts/acceptance/calibrate/illumina/results/indels]
 #   GO_OUT     [internal/genomics/illumina/profile_indels.go]
@@ -68,8 +70,9 @@
 #   WORK       [a new temporary directory, removed at exit unless KEEP_WORK=1;
 #              reads, alignments and the index already in WORK are reused]
 # Run from the repository root. Needs go, curl, gzip, minimap2, samtools
-# and python3 (standard library only). The reads are about 360 MB per
-# 1,000,000 reads; the index 9 GB.
+# and python3 (standard library only); SAMPLING=sra also fastq-dump (NCBI
+# sra-tools). The reads are about 360 MB per 1,000,000 reads; the index
+# 9 GB.
 set -euo pipefail
 
 die() { echo "illumina_indels.sh: $*" >&2; exit 1; }
@@ -85,7 +88,7 @@ done
 instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
 max_bins="${MAX_BINS:-8}"
 sampling="${SAMPLING:-head}"
-[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
+[[ "$sampling" == head || "$sampling" == cram || "$sampling" == sra ]] || die "SAMPLING is $sampling, not head, cram or sra"
 bins="${BINS:-2,11,25,37}"
 
 read -r -a runs <<<"${RUNS:-DRR394916:4000000 DRR276626:4000000 ERR15600747:1000000}"
@@ -157,6 +160,13 @@ fetch() {
 		mkdir -p "$results/sampling"
 		cp "$work/reads/$acc.$pairs.sampling.tsv" "$results/sampling/$acc.$pairs.tsv"
 		cp "$work/reads/$acc.$pairs.cram.tsv" "$results/sampling/$acc.$pairs.cram.tsv"
+	elif [[ "$sampling" == sra ]]; then
+		if [[ ! -s "$work/reads/$acc.${pairs}_1.fastq" || "$(wc -l <"$work/reads/$acc.${pairs}_1.fastq" | tr -d ' ')" -ne "$lines" ]]; then
+			"$here/illumina_sample_sra.sh" "$acc" "$pairs" "$work/reads/$acc.$pairs"
+		fi
+		mkdir -p "$results/sampling"
+		cp "$work/reads/$acc.$pairs.sampling.tsv" "$results/sampling/$acc.$pairs.tsv"
+		cp "$work/reads/$acc.$pairs.sra.tsv" "$results/sampling/$acc.$pairs.sra.tsv"
 	else
 		[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
 	fi
@@ -165,7 +175,7 @@ fetch() {
 		if [[ -s "$out" && "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]]; then
 			continue
 		fi
-		[[ "$sampling" == cram ]] && die "$out: the CRAM sample is incomplete"
+		[[ "$sampling" == head ]] || die "$out: the $sampling sample is incomplete"
 		for longer in "$work/reads/$acc".*_"$i".fastq; do
 			if [[ -s "$longer" && "$longer" != "$out" && "$(wc -l <"$longer" | tr -d ' ')" -gt "$lines" ]]; then
 				head -n "$lines" "$longer" >"$out"
@@ -184,7 +194,7 @@ fetch() {
 		if [[ "$instrument" == "Illumina NovaSeq 6000" ]]; then
 			[[ "$a" =~ ^[#,:F]+$ ]] || die "$acc read $i: quality alphabet '$a' is not NovaSeq binned qualities (#,:F); SRA-Lite?"
 		fi
-		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins binned values"
+		((${#a} >= 3 && ${#a} <= max_bins)) || die "$acc read $i: quality alphabet '$a' has ${#a} values, not 3 to $max_bins quality values (MAX_BINS)"
 	done
 }
 # align NAME R1 R2: $work/aln/NAME.bam (reused when present)

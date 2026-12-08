@@ -569,10 +569,24 @@ type QualityParams struct {
 	// depend on its GC (#36; GCQuality), nil for none. It needs
 	// Homopolymer's classes (HomopolymerEffect.Weight).
 	GCQuality *GCQuality
+	// Latent, when set, is the latent quality model (#39, #43; latent.go),
+	// which draws the read's values instead of the read classes: the
+	// fields above but Bins are then unused and empty.
+	Latent *LatentQuality
 }
 
 // lower returns the number of lower bins.
 func (p QualityParams) lower() int { return len(p.Bins) - 2 }
+
+// HeadCycles returns the number of a read's first cycles at which the run
+// never writes its top value (Head; for a latent model, the cycles whose
+// thresholds leave the top value out), whose qualities indel errors keep.
+func (p QualityParams) HeadCycles() int {
+	if p.Latent != nil {
+		return p.Latent.headCycles()
+	}
+	return len(p.Head)
+}
 
 // Validate reports whether p's parts agree on its bins: at least one lower
 // bin, increasing values below MaxBins of them, a curve, a final factor and
@@ -587,6 +601,12 @@ func (p QualityParams) Validate() error {
 		if p.Bins[i] <= p.Bins[i-1] {
 			return fmt.Errorf("quality values %v not increasing", p.Bins)
 		}
+	}
+	if p.Latent != nil {
+		if len(p.Frac) != 0 || len(p.Classes) != 0 || len(p.Head) != 0 || p.Homopolymer != nil || p.GCQuality != nil {
+			return fmt.Errorf("a latent quality model with read classes, curves, a head or their effects")
+		}
+		return p.Latent.validate(p.Bins)
 	}
 	if len(p.Frac) != k || len(p.Final) != k || len(p.Stick) != k {
 		return fmt.Errorf("%d lower bins, %d curves, %d final factors, %d stickiness", k, len(p.Frac), len(p.Final), len(p.Stick))
@@ -864,6 +884,10 @@ type PairParams struct {
 	// ChannelCorr is the correlation of the mates' channel values
 	// (ChannelEffect): one cluster's two reads see its channels alike.
 	ChannelCorr float64
+	// Latent, when set, couples the levels and slopes of mates with latent
+	// quality models (QualityParams.Latent, #39) instead of Joint's
+	// classes.
+	Latent *LatentPair
 }
 
 // ReadDraw is what a pair draws for the qualities of each of its reads
@@ -877,13 +901,39 @@ type ReadDraw struct {
 	// otherwise a read whose class has a channel effect draws them.
 	Channel    [2]float64
 	HasChannel bool
+	// Latent holds the read's level and slope (g, h) of a latent quality
+	// model when HasLatent is set (PairParams.Latent); otherwise the read
+	// draws them.
+	Latent    [2]float64
+	HasLatent bool
+	// Tail is the uniform that decides whether the read fails
+	// (LatentQuality.TailRate) when HasTail is set (LatentPair.Tails);
+	// otherwise the read draws it.
+	Tail    float64
+	HasTail bool
 }
 
 // Draw draws both reads' quality draws of a pair from r: one r.Float64()
 // for the classes (Classes) and, with channels, six detmath.NormFloat64
 // values: two shared and two of each mate, mixed so that the mates'
-// values have correlation ChannelCorr.
+// values have correlation ChannelCorr. With Latent it draws only the
+// mates' latent levels and slopes (LatentPair, four detmath.NormFloat64
+// values) and, with LatentPair.Tails, the mates' tail uniform (one
+// r.Float64()).
 func (p PairParams) Draw(r *rand.Rand, channels bool) [2]ReadDraw {
+	if p.Latent != nil {
+		// four detmath.NormFloat64 values, no class
+		v := p.Latent.draw(r)
+		d := [2]ReadDraw{{Class: -1, Latent: [2]float64{v[0], v[1]}, HasLatent: true}, {Class: -1, Latent: [2]float64{v[2], v[3]}, HasLatent: true}}
+		if p.Latent.Tails {
+			// and one r.Float64() for both mates' tails
+			u := r.Float64()
+			for m := range d {
+				d[m].Tail, d[m].HasTail = u, true
+			}
+		}
+		return d
+	}
 	k1, k2 := p.Classes(r.Float64())
 	d := [2]ReadDraw{{Class: k1}, {Class: k2}}
 	if !channels {
@@ -922,8 +972,9 @@ func (p PairParams) WithHomopolymer(run1, run2 bool) PairParams {
 	return p
 }
 
-// Coupled reports whether p couples the mates' classes.
-func (p PairParams) Coupled() bool { return len(p.Joint) > 0 }
+// Coupled reports whether p couples the mates' qualities: their classes
+// (Joint) or their latent levels and slopes (Latent).
+func (p PairParams) Coupled() bool { return len(p.Joint) > 0 || p.Latent != nil }
 
 // Classes returns the read-1 and read-2 classes of a pair for a uniform u
 // (cells in row-major order).
@@ -1015,6 +1066,9 @@ func (p QualityParams) QualitiesForDraw(r *rand.Rand, seq []byte, d ReadDraw) []
 // from r where d does not hold them), with the context and channel
 // factors of seq unless seq is nil.
 func (p QualityParams) qualities(r *rand.Rand, seq []byte, n int, d ReadDraw) []byte {
+	if p.Latent != nil {
+		return p.Latent.qualities(r, p.Bins, seq, n, d)
+	}
 	q := make([]byte, n)
 	if n == 0 {
 		return q

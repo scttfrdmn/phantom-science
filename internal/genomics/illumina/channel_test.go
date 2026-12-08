@@ -269,7 +269,7 @@ func TestCalibration_ChannelIsTheFit(t *testing.T) {
 		fits[r["profile"]] = append(fits[r["profile"]], r)
 	}
 	near := func(got, want float64) bool { return math.Abs(got-want) <= 5e-5*math.Max(1, math.Abs(want)) }
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		rows, ok := fits[p.Name]
 		if !ok {
 			if p.Read1.HasChannels() || p.Read2.HasChannels() || p.Pairs.ChannelCorr != 0 {
@@ -352,7 +352,7 @@ func TestCalibration_ChannelClosedLoop(t *testing.T) {
 	for _, r := range readTSV(t, "channel_compare.tsv") {
 		rows[key{r["profile"], r["channels"], r["mate"], r["low_calls"]}] = r
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if !p.Read1.HasChannels() && !p.Read2.HasChannels() {
 			continue
 		}
@@ -395,7 +395,7 @@ func TestCalibration_ChannelClosedLoop(t *testing.T) {
 	for _, r := range readTSV(t, "channel_rates.tsv") {
 		rates[[3]string{r["profile"], r["channels"], r["mate"]}] = r
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if !p.Read1.HasChannels() && !p.Read2.HasChannels() {
 			continue
 		}

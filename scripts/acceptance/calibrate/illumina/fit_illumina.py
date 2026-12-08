@@ -63,6 +63,7 @@ Model (see the package documentation of internal/genomics/illumina):
 import math
 import os
 import sys
+import textwrap
 
 KNOTS = [1, 2, 3, 4, 6, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150]
 CLASSES = 6
@@ -115,6 +116,32 @@ def run_bins(d):
     if not lower:
         raise SystemExit(f"{d}: quality values {sorted(used)}: no bin between the no-call value and the top bin")
     return nocall, lower, top
+
+
+def read_latent(d):
+    """The latent quality model of RESULTS_DIR/latent.tsv (fit_latent.py,
+    #39), or None: per mate its scalars, level grid, context and GC
+    shifts, no-call rates, copy probabilities, thresholds, failed tails and
+    top cap, and the pair's Cholesky factor."""
+    path = os.path.join(d, "latent.tsv")
+    if not os.path.exists(path):
+        return None
+    m = {"bins": [], "pair_chol": [], 1: {}, 2: {}}
+    for r in read_tsv(path):
+        p, mate, i, v = r["param"], r["mate"], r["index"], r["value"]
+        if p == "bins":
+            m["bins"].append(int(v))
+        elif p == "pair_chol":
+            m["pair_chol"].append(float(v))
+        elif p == "threshold":
+            c, j = (int(x) for x in i.split(":"))
+            th = m[int(mate)].setdefault("threshold", [])
+            while len(th) <= c:
+                th.append([])
+            th[c].append(float(v))
+        else:
+            m[int(mate)].setdefault(p, []).append(float(v))
+    return m
 
 
 def solve(a, b):
@@ -473,7 +500,10 @@ def head_cycles(rows, top):
 
 def main(d, go_path=None):
     cyc = read_tsv(os.path.join(d, "cycle_quals.tsv"))
-    comp = read_tsv(os.path.join(d, "read_composition.tsv"))
+    # a latent profile (#39) has no read classes, which read_composition.tsv
+    # is for
+    latent_run = os.path.exists(os.path.join(d, "latent.tsv"))
+    comp = [] if latent_run else read_tsv(os.path.join(d, "read_composition.tsv"))
     errq = read_tsv(os.path.join(d, "errors_quality.tsv"))
     errc = read_tsv(os.path.join(d, "errors_cycle.tsv"))
     subs = read_tsv(os.path.join(d, "substitutions.tsv"))
@@ -483,8 +513,13 @@ def main(d, go_path=None):
     nb = len(lower)
     print(f"bins: no-call Q{nocall}, lower {', '.join(f'Q{q}' for q in lower)}, top Q{top}", file=sys.stderr)
     out = []  # (param, mate, index, value)
+    latent = read_latent(d)
+    if latent is not None:
+        if latent["bins"] != [nocall] + lower + [top]:
+            raise SystemExit(f"{d}: latent.tsv's values {latent['bins']} are not the run's {[nocall] + lower + [top]}")
+        print("quality model: latent (latent.tsv); no read classes", file=sys.stderr)
 
-    for mate in ("1", "2"):
+    for mate in ("1", "2") if latent is None else ():
         rows = [r for r in cyc if r["mate"] == mate]
         L = max(int(r["cycle"]) for r in rows)
         H = head_cycles(rows, top)
@@ -609,14 +644,14 @@ def main(d, go_path=None):
     for x in "ACGT":
         out.append(("base_factor", x, 0, rate[x] / mean))
 
-    fit_pairs(d, out)
-
-    have_context = os.path.exists(os.path.join(d, "context_classes.tsv"))
-    if have_context:
-        fit_context(d, out, lower)
-        context_summary(d, lower)
-    elif go_path:
-        raise SystemExit("context_classes.tsv missing: run illumina_stats.py context first")
+    if latent is None:
+        fit_pairs(d, out)
+        have_context = os.path.exists(os.path.join(d, "context_classes.tsv"))
+        if have_context:
+            fit_context(d, out, lower)
+            context_summary(d, lower)
+        elif go_path:
+            raise SystemExit("context_classes.tsv missing: run illumina_stats.py context first")
 
     with open(os.path.join(d, "fit.tsv"), "w", encoding="ascii") as f:
         f.write("param\tmate\tindex\tvalue\n")
@@ -625,7 +660,7 @@ def main(d, go_path=None):
     if go_path:
         info = read_profile(d, lower)
         with open(go_path, "w", encoding="ascii") as f:
-            f.write(go_source(out, info, (nocall, lower, top)))
+            f.write(go_source(out, info, (nocall, lower, top), latent))
 
 
 def read_profile(d, lower):
@@ -642,7 +677,7 @@ def read_profile(d, lower):
     # A pooled profile (several runs, illumina_calibrate.sh): the runs' ENA
     # metadata, one row per run.
     info["runs"] = []
-    if "id" in info:
+    if "pairs_per_run" in info:  # a single run's profile may have an id too
         info["runs"] = read_tsv(os.path.join(d, "profile_runs.tsv"))
     fq = {(r["mate"], r["key"]): r["value"] for r in read_tsv(os.path.join(d, "fastq_summary.tsv"))}
     sam = {r["key"]: r["value"] for r in read_tsv(os.path.join(d, "sam_summary.tsv"))}
@@ -667,9 +702,58 @@ def round5(x):
     return int(5 * math.floor(x / 5 + 0.5))
 
 
-def go_source(out, info, bins):
+def go_floats(vals, per=8, indent="\t\t\t"):
+    """Go float literals, per to a line (inf for infinities)."""
+    def lit(v):
+        if math.isinf(v):
+            return "inf" if v > 0 else "-inf"
+        return repr(float(f"{v:.6g}"))
+    return [indent + ", ".join(lit(v) for v in vals[j:j + per]) + "," for j in range(0, len(vals), per)]
+
+
+def latent_source(latent, mate, gobins):
+    """A mate's QualityParams with the latent model (latent.go) as Go."""
+    m = latent[int(mate)]
+    one = lambda k: repr(float(f"{m[k][0]:.6g}"))
+    lines = [
+        f"	Read{mate}: QualityParams{{",
+        f"		Bins: {gobins},",
+        "		Latent: &LatentQuality{",
+        "			Level: []float64{",
+    ]
+    lines += go_floats(m["level"], indent="\t\t\t\t")
+    lines += [
+        "			},",
+        f"			LevelScale: {one('level_scale')}, Slope: {one('slope')}, SlopeCorr: {one('slope_corr')},",
+        f"			AR: {one('ar')}, ARVar: {one('ar_var')}, Noise: {one('noise')},",
+        "			Context: []float64{",
+    ]
+    lines += go_floats(m["context"], indent="\t\t\t\t")
+    lines += ["			},", "			GCShift: []float64{"]
+    lines += go_floats(m["gc_shift"], indent="\t\t\t\t")
+    lines += ["			},", "			NoCall: []float64{"]
+    lines += go_floats(m["nocall"], indent="\t\t\t\t")
+    lines += ["			},", "			Copy: []float64{"]
+    lines += go_floats(m["copy"], indent="\t\t\t\t")
+    lines += ["			},", "			Thresholds: [][]float64{"]
+    for c, t in enumerate(m["threshold"]):
+        body = go_floats(t, per=len(t), indent="")[0] if t else ""
+        lines.append("				{" + body.rstrip(",") + f"}}, // cycle {c + 1}")
+    lines += ["			},"]
+    if m.get("top_cap", [0])[0] > 0:
+        lines += [f"			TopCap: {one('top_cap')},"]
+    if m.get("tail_rate", [0])[0] > 0:
+        lines += [f"			TailRate: {one('tail_rate')},", "			TailStart: []float64{"]
+        lines += go_floats(m["tail_start"], indent="\t\t\t\t")
+        lines += ["			},"]
+    lines += ["		},", "	},"]
+    return lines
+
+
+def go_source(out, info, bins, latent=None):
     """Render the fitted parameters of one run as a Go file holding its
-    Profile (internal/genomics/illumina/profile_<accession>.go)."""
+    Profile (internal/genomics/illumina/profile_<accession>.go); with a
+    latent model (read_latent), its qualities are the latent model's."""
     nocall, lower, top = bins
     P = {}
     for p, mate, i, v in out:
@@ -700,7 +784,7 @@ def go_source(out, info, bins):
         about[0] = about[0].replace("the first ", "")
         about[1] = about[1].replace("the first ", "")
         about[-1] = about[-1].removesuffix("; see") + ":"
-        about += [f"// {info['sampling']}; see"]
+        about += ["// " + l for l in textwrap.wrap(f"{info['sampling']}; see", 72, break_long_words=False, break_on_hyphens=False)]
     lines = [
         "// Code generated by scripts/acceptance/calibrate/illumina/fit_illumina.py; DO NOT EDIT.",
         "",
@@ -741,7 +825,12 @@ def go_source(out, info, bins):
         f"		InsertMedian: {st['InsertMedian']:.6g}, InsertMean: {st['InsertMean']:.6g}, InsertSD: {st['InsertSD']:.6g},",
         "	},",
     ]
-    for mate in ("1", "2"):
+    for mate in ("1", "2") if latent is not None else ():
+        lines += latent_source(latent, mate, gobins)
+    if latent is not None:
+        tails = ", Tails: true" if any(latent[m].get("tail_rate", [0])[0] > 0 for m in (1, 2)) else ""
+        lines.append("	Pairs: PairParams{Latent: &LatentPair{Chol: [10]float64{" + ", ".join(repr(float(f"{v:.10g}")) for v in latent["pair_chol"]) + "}" + tails + "}},")
+    for mate in ("1", "2") if latent is None else ():
         final = [i for (p, m, i) in P if p == f"final_factor_q{lower[0]}" and m == mate][0]
         lines.append(f"	Read{mate}: QualityParams{{")
         lines.append(f"		Bins: {gobins},")
@@ -791,6 +880,12 @@ def go_source(out, info, bins):
         "	// The measured insert sizes of proper pairs, lognormal, mean and SD",
         "	// rounded to 5.",
         f"	InsertSize: types.InsertSizeSpec{{Dist: types.InsertSizeLognormal, Mean: {round5(st['InsertMean'])}, SD: {round5(st['InsertSD'])}}},",
+    ]
+    if latent is not None:
+        # the latent model's context shifts are its own (no class factors,
+        # so no context frequencies to average them over)
+        return "\n".join(lines + ["}", ""])
+    lines += [
         f"	freq: &contextFreq{sfx},",
         "}",
         "",

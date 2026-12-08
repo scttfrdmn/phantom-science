@@ -102,6 +102,13 @@ func humanBasesMate(r *rand.Rand, n, mate int) []byte {
 // markovBases returns n bases of the third-order Markov chain of
 // cur.freq with the weights of G and C steps multiplied by tilt.
 func markovBases(r *rand.Rand, n int, tilt float64) []byte {
+	return markovBasesOf(r, n, tilt, cur.freq)
+}
+
+// markovBasesOf returns n bases of the third-order Markov chain of the
+// 4-base context frequencies freq with the weights of G and C steps
+// multiplied by tilt.
+func markovBasesOf(r *rand.Rand, n int, tilt float64, freq *[256]float64) []byte {
 	seq := make([]byte, n)
 	w := func(v [4]float64) []float64 {
 		v[1] *= tilt
@@ -110,7 +117,6 @@ func markovBases(r *rand.Rand, n int, tilt float64) []byte {
 	}
 	// The first three bases from the 3-mer marginal.
 	var tri [64]float64
-	freq := cur.freq
 	for x, p := range freq {
 		tri[x>>2] += p
 	}
@@ -406,7 +412,7 @@ func TestQualitiesFor_FrequenciesMatchTarget(t *testing.T) {
 // a context with unknown bases gets the frequency-weighted mean of the
 // contexts it matches, and a fully unknown one the overall mean, 1.
 func TestContextFactors_Normalised(t *testing.T) {
-	for _, pr := range profiles {
+	for _, pr := range binnedProfiles() {
 		t.Run(pr.Name, func(t *testing.T) { testContextNormalised(t, pr) })
 	}
 	if ContextIndex('A', 'C', 'G', 'T') != 0<<6|1<<4|2<<2|3 || ContextIndex('A', 'C', 'N', 'T') != -1 {

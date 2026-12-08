@@ -232,7 +232,7 @@ func TestCalibration_ReadThroughIsTheFit(t *testing.T) {
 	for _, r := range readTSV(t, "readthrough_fit.tsv") {
 		fits[r["profile"]] = r
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		r, ok := fits[p.Name]
 		if !ok || r["shipped"] != "yes" {
 			if p.ReadThrough.Enabled() || p.Read2Failure.Enabled() {
@@ -333,7 +333,7 @@ func TestCalibration_ReadThroughClosedLoop(t *testing.T) {
 		}
 		return out
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if !p.ReadThrough.Enabled() {
 			continue
 		}

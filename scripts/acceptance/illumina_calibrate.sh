@@ -24,6 +24,19 @@
 # (PRJEB6463) whose ENA FASTQ are in coordinate order, so that their first
 # reads are the start of chr1. The windows and the CRAM are recorded in
 # RESULTS/sampling_ACCESSION.tsv and RESULTS/cram_ACCESSION.tsv.
+# SAMPLING=sra takes them from windows of the run's SRA spots
+# (illumina_sample_sra.sh, #43) for runs submitted as coordinate-sorted BAMs
+# without an index (the Platinum Genomes HiSeq 2000 runs, whose ENA FASTQ
+# start with chrM); the windows and the SRA file are recorded in
+# RESULTS/sampling_ACCESSION.tsv and RESULTS/sra_ACCESSION.tsv.
+#
+# MODEL=latent (#39, #43) fits the latent quality model (fit_latent.py,
+# internal/genomics/illumina/latent.go) instead of the read classes: for
+# runs with more values than the classes cover (HiSeq X's eight, HiSeq
+# 2000's unbinned 38; MAX_BINS defaults to 64 then). The class, context,
+# mate-coupling and structure steps (3 and 4) are skipped, and
+# read_composition.tsv (per-read counts of every value, which the classes
+# need) is not kept. fit_latent.py needs numpy.
 #
 # A pooled profile (#36): ACCESSION may list several runs (space-separated).
 # The first PAIRS read pairs of each are downloaded (read files already in
@@ -55,8 +68,9 @@
 # "pooled" when ACCESSION lists several runs):
 #   ACCESSION [DRR276626]  PAIRS [200000, per run]  THREADS [8]
 #   INSTRUMENT [Illumina NovaSeq 6000], the ENA instrument_model required
-#   MAX_BINS  [8], the most quality values a run may use
-#   SAMPLING  [head: the first PAIRS pairs of the ENA FASTQ] or cram
+#   MAX_BINS  [8; 64 with MODEL=latent], the most quality values a run may use
+#   MODEL     [binned: read classes] or latent
+#   SAMPLING  [head: the first PAIRS pairs of the ENA FASTQ], cram or sra
 #   PROFILE   [novaseq6000-acc], the profile's name
 #   ID        [acc], the profile's Go variable is profile<ID upper case>
 #   RESULTS   [scripts/acceptance/calibrate/illumina/results for DRR276626,
@@ -69,7 +83,8 @@
 # A new profile must be added to the profiles list in
 # internal/genomics/illumina/profiles.go. Run from the repository root.
 # Needs curl and gzip (ENA metadata and download), minimap2, samtools and
-# python3 (standard library only).
+# python3 (standard library only; numpy for MODEL=latent), and fastq-dump
+# (NCBI sra-tools) for SAMPLING=sra.
 set -euo pipefail
 
 die() { echo "illumina_calibrate.sh: $*" >&2; exit 1; }
@@ -81,9 +96,16 @@ for tool in curl gzip minimap2 samtools python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
 instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
-max_bins="${MAX_BINS:-8}"
+model="${MODEL:-binned}"
+[[ "$model" == binned || "$model" == latent ]] || die "MODEL is $model, not binned or latent"
+if [[ "$model" == latent ]]; then
+	max_bins="${MAX_BINS:-64}"
+	python3 -I -c 'import numpy' 2>/dev/null || die "MODEL=latent needs numpy (fit_latent.py)"
+else
+	max_bins="${MAX_BINS:-8}"
+fi
 sampling="${SAMPLING:-head}"
-[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
+[[ "$sampling" == head || "$sampling" == cram || "$sampling" == sra ]] || die "SAMPLING is $sampling, not head, cram or sra"
 
 read -r -a accessions <<<"${ACCESSION:-DRR276626}"
 [[ ${#accessions[@]} -ge 1 ]] || die "ACCESSION is empty"
@@ -113,6 +135,7 @@ target="${MMI:-$ref}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 stats="$here/calibrate/illumina/illumina_stats.py"
 fit="$here/calibrate/illumina/fit_illumina.py"
+fit_latent="$here/calibrate/illumina/fit_latent.py"
 
 work="${WORK:-}"
 made_work=""
@@ -176,10 +199,17 @@ for a in "${accessions[@]}"; do
 			"$here/illumina_sample_cram.sh" "$a" "$pairs" "$work/$a" "$ref"
 		fi
 	fi
+	if [[ "$sampling" == sra ]]; then
+		if [[ -s "$work/${a}_1.fastq" && "$(wc -l <"$work/${a}_1.fastq" | tr -d ' ')" -eq "$lines" ]]; then
+			echo "Reusing $work/${a}_1.fastq"
+		else
+			"$here/illumina_sample_sra.sh" "$a" "$pairs" "$work/$a"
+		fi
+	fi
 	urls="$(meta fastq_ftp)"
-	[[ "$sampling" == cram || "$urls" == *";"* ]] || die "$a has no paired FASTQ files at ENA"
+	[[ "$sampling" != head || "$urls" == *";"* ]] || die "$a has no paired FASTQ files at ENA"
 	for i in 1 2; do
-		[[ "$sampling" == cram ]] && continue
+		[[ "$sampling" != head ]] && continue
 		out="$work/${a}_$i.fastq"
 		if [[ -s "$out" && "$(wc -l <"$out" | tr -d ' ')" -eq "$lines" ]]; then
 			echo "Reusing $out"
@@ -219,6 +249,8 @@ elif [[ -n "$pooled" ]]; then
 	done
 	if [[ "$sampling" == cram ]]; then
 		source="ENA ${accessions[*]}, $pairs read pairs of each from windows of the submitted CRAM (illumina_sample_cram.sh), concatenated ($instrument, PAIRED WGS; see profile_runs.tsv)"
+	elif [[ "$sampling" == sra ]]; then
+		source="ENA ${accessions[*]}, $pairs read pairs of each from windows of the run's SRA spots (illumina_sample_sra.sh), concatenated ($instrument, PAIRED WGS; see profile_runs.tsv)"
 	else
 		source="ENA ${accessions[*]}, the first $pairs read pairs of each, concatenated ($instrument, PAIRED WGS; see profile_runs.tsv)"
 	fi
@@ -227,6 +259,8 @@ else
 	r2="$work/${accession}_2.fastq"
 	if [[ "$sampling" == cram ]]; then
 		source="ENA $accession, $pairs read pairs from windows of the submitted CRAM (illumina_sample_cram.sh; $(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
+	elif [[ "$sampling" == sra ]]; then
+		source="ENA $accession, $pairs read pairs from windows of the run's SRA spots (illumina_sample_sra.sh; $(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
 	else
 		source="ENA $accession, first $pairs read pairs ($(meta instrument_model), $(meta library_layout) $(meta library_strategy), nominal insert $(meta nominal_length))"
 	fi
@@ -256,14 +290,17 @@ fi
 		else
 			printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs over chr1-22 of the run's submitted CRAM (illumina_sample_cram.sh; sampling_${accessions[0]}.tsv)"
 		fi
+	elif [[ "$sampling" == sra ]]; then
+		w="$(sed -n 's/^windows\t//p' "$work/${accessions[0]}.sra.tsv")"
+		printf 'sampling\t%s\n' "the pairs of $w windows of $((pairs / w)) pairs spread evenly over each run's SRA spots (illumina_sample_sra.sh; sampling_ACCESSION.tsv)"
 	fi
 	printf 'pairs\t%s\n' "$(($(wc -l <"$r1") / 4))"
 	printf 'results\t%s\n' "$results"
 } >"$results/profile.tsv"
-if [[ "$sampling" == cram ]]; then
+if [[ "$sampling" != head ]]; then
 	for a in "${accessions[@]}"; do
 		cp "$work/$a.sampling.tsv" "$results/sampling_$a.tsv"
-		cp "$work/$a.cram.tsv" "$results/cram_$a.tsv"
+		cp "$work/$a.$sampling.tsv" "$results/${sampling}_$a.tsv"
 	done
 fi
 
@@ -278,15 +315,22 @@ samtools view "$work/aln.bam" | python3 -I "$stats" sam "$results"
 echo "Measuring indel errors where mates overlap ..."
 samtools view "$work/aln.bam" | python3 -I "$stats" indels "$results"
 
-echo "Fitting the read classes ..."
-rm -f "$results/context_classes.tsv" "$results/pair_classes.tsv"
-python3 -I "$fit" "$results"
-echo "Measuring qualities by sequence context ..."
-python3 -I "$stats" context "$results" "$r1" "$r2" "$results/fit.tsv"
-echo "Measuring how the mates' read classes go together ..."
-python3 -I "$stats" pairs "$results" "$r1" "$r2" "$results/fit.tsv"
-echo "Measuring the quality structure ..."
-python3 -I "$stats" structure "$results" "$r1" "$r2" "$(python3 -I "$fit" --bins "$results")"
+rm -f "$results/latent.tsv" "$results/latent_fit.tsv"
+if [[ "$model" == latent ]]; then
+	rm -f "$results/read_composition.tsv" "$results/context_classes.tsv" "$results/pair_classes.tsv"
+	echo "Fitting the latent quality model ..."
+	python3 -I "$fit_latent" "$results" "$r1" "$r2"
+else
+	echo "Fitting the read classes ..."
+	rm -f "$results/context_classes.tsv" "$results/pair_classes.tsv"
+	python3 -I "$fit" "$results"
+	echo "Measuring qualities by sequence context ..."
+	python3 -I "$stats" context "$results" "$r1" "$r2" "$results/fit.tsv"
+	echo "Measuring how the mates' read classes go together ..."
+	python3 -I "$stats" pairs "$results" "$r1" "$r2" "$results/fit.tsv"
+	echo "Measuring the quality structure ..."
+	python3 -I "$stats" structure "$results" "$r1" "$r2" "$(python3 -I "$fit" --bins "$results")"
+fi
 echo "Fitting the model ..."
 python3 -I "$fit" "$results" "$go_out"
 if command -v gofmt >/dev/null 2>&1; then
@@ -305,6 +349,10 @@ fi
 	printf 'aligner\tminimap2 %s (-ax sr --MD)\n' "$(minimap2 --version)"
 	printf 'samtools\t%s\n' "$(samtools --version | head -n 1)"
 	printf 'python\t%s\n' "$(python3 --version 2>&1)"
+	if [[ "$model" == latent ]]; then
+		printf 'model\tlatent\n'
+		printf 'numpy\t%s\n' "$(python3 -c 'import numpy; print(numpy.__version__)')"
+	fi
 	printf 'date\t%s\n' "$(date -u +%Y-%m-%d)"
 } >"$results/run.tsv"
 

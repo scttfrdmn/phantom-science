@@ -234,7 +234,7 @@ func TestCalibration_GCQualityIsTheFit(t *testing.T) {
 		}
 	}
 	near := func(got, want float64) bool { return math.Abs(got-want) <= 5e-6*math.Max(1, math.Abs(want)) }
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		for mate, q := range map[string]QualityParams{"1": p.Read1, "2": p.Read2} {
 			k := key{p.Name, mate}
 			w, ok := weights[k]
@@ -341,7 +341,7 @@ func TestCalibration_GCQualityClosedLoop(t *testing.T) {
 		}
 		return c
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if p.Read1.GCQuality == nil {
 			continue
 		}
@@ -441,7 +441,7 @@ func TestCalibration_GCQualityReads(t *testing.T) {
 		}
 		return s / float64(len(v))
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		if p.Read1.GCQuality == nil {
 			continue
 		}

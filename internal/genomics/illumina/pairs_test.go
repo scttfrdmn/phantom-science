@@ -11,7 +11,7 @@ import (
 // weights of each mate, so coupling the mates leaves each mate's class
 // mixture (and so its per-cycle fractions and mean quality) unchanged.
 func TestPairs_MarginsAreClassWeights(t *testing.T) {
-	for _, pr := range profiles {
+	for _, pr := range binnedProfiles() {
 		t.Run(pr.Name, func(t *testing.T) { testPairMargins(t, pr) })
 	}
 }

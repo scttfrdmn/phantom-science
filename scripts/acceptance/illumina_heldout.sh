@@ -12,8 +12,11 @@
 # the primary chromosomes are extracted with samtools faidx. Steps:
 #   1. the first PAIRS read pairs of each run in RUNS are streamed from ENA
 #      (SAMPLING=cram: taken from windows of the run's submitted CRAM,
-#      illumina_sample_cram.sh, #39; the ENA metadata of each run is
-#      recorded); a run of another instrument than INSTRUMENT, or whose
+#      illumina_sample_cram.sh, #39; SAMPLING=sra: from windows of its SRA
+#      spots, illumina_sample_sra.sh, #43, for runs submitted as BAM; a run
+#      submitted as FASTQ, in instrument order, is streamed from ENA either
+#      way; the ENA metadata and sampling of each run are recorded); a run
+#      of another instrument than INSTRUMENT, or whose
 #      first 10,000 quality lines are not binned qualities, is rejected:
 #      3 to MAX_BINS values, and on NovaSeq 6000 only '#', ',', ':', 'F'
 #      (SRA-Lite runs have only '?' and '$');
@@ -46,7 +49,8 @@
 #            first); runs without a profile are held out
 #   PAIRS    [200000]  THREADS [8]  SEED [1]
 #   INSTRUMENT [Illumina NovaSeq 6000]  MAX_BINS [8]
-#   SAMPLING [head: the first PAIRS pairs of the ENA FASTQ] or cram
+#   SAMPLING [head: the first PAIRS pairs of the ENA FASTQ], cram or sra
+#            (runs submitted as FASTQ: head)
 #   LOWQ     [11] the lower bin of the run-length and repeat statistics of
 #            calibration_stats.tsv (heldout_compare.py)
 #   BINS     [2,11,25,37] the runs' quality values (illumina_stats.py
@@ -55,7 +59,8 @@
 #   MMI     [WORK/reference.mmi, built with minimap2 -x sr -d]
 #   WORK    [a new temporary directory, removed at exit unless KEEP_WORK=1;
 #           reads and the index already in WORK are reused]
-# Run from the repository root. Needs go, curl, gzip, minimap2, samtools,
+# Run from the repository root (fastq-dump of NCBI sra-tools too for
+# SAMPLING=sra). Needs go, curl, gzip, minimap2, samtools,
 # md5 or md5sum, and python3 (standard library only). The downloads are
 # about 70 MB per read file (3 GB more for hg38, 9 GB for the index).
 set -euo pipefail
@@ -70,7 +75,7 @@ done
 instrument="${INSTRUMENT:-Illumina NovaSeq 6000}"
 max_bins="${MAX_BINS:-8}"
 sampling="${SAMPLING:-head}"
-[[ "$sampling" == head || "$sampling" == cram ]] || die "SAMPLING is $sampling, not head or cram"
+[[ "$sampling" == head || "$sampling" == cram || "$sampling" == sra ]] || die "SAMPLING is $sampling, not head, cram or sra"
 export LOWQ="${LOWQ:-11}"
 
 read -r -a runs <<<"${RUNS:-DRR276626 DRR394916 ERR15600747 DRR260182 SRR30646135 ERR12737258}"
@@ -145,11 +150,11 @@ fi
 
 # 1. Reads.
 ena_api="https://www.ebi.ac.uk/ena/portal/api/filereport"
-fields="run_accession,instrument_model,library_layout,library_strategy,library_source,study_accession,center_name,library_construction_protocol,nominal_length,read_count,base_count,first_public,fastq_ftp"
+fields="run_accession,instrument_model,library_layout,library_strategy,library_source,study_accession,center_name,library_construction_protocol,nominal_length,read_count,base_count,first_public,fastq_ftp,submitted_format"
 lines=$((4 * pairs))
 # meta FIELD: the value of FIELD in the ENA report $report.
 meta() { awk -F'\t' -v k="$1" 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i } NR == 2 { print $c[k] }' "$report"; }
-printf 'run\tstudy\tcenter\tinstrument\tlayout\tstrategy\tsource\tlibrary_protocol\tnominal_insert\tread_length\talphabet_r1\talphabet_r2\tpairs\tmd5_r1\tmd5_r2\n' >"$results/runs.tsv"
+printf 'run\tstudy\tcenter\tinstrument\tlayout\tstrategy\tsource\tlibrary_protocol\tnominal_insert\tread_length\talphabet_r1\talphabet_r2\tpairs\tmd5_r1\tmd5_r2\tsampling\n' >"$results/runs.tsv"
 for acc in "${runs[@]}"; do
 	report="$work/reads/$acc.ena.tsv"
 	curl -fsS "$ena_api?accession=$acc&result=read_run&fields=$fields&format=tsv" -o "$report" ||
@@ -157,20 +162,26 @@ for acc in "${runs[@]}"; do
 	[[ "$(meta instrument_model)" == "$instrument" ]] || die "$acc is $(meta instrument_model), not $instrument"
 	[[ "$(meta library_layout)" == PAIRED ]] || die "$acc is not paired"
 	urls="$(meta fastq_ftp)"
-	if [[ "$sampling" == cram ]]; then
+	run_sampling="$sampling"
+	[[ "$(meta submitted_format)" == FASTQ* ]] && run_sampling=head
+	if [[ "$run_sampling" != head ]]; then
 		if [[ ! -s "$work/reads/${acc}_1.fastq" || "$(wc -l <"$work/reads/${acc}_1.fastq" | tr -d ' ')" -ne "$lines" ]]; then
-			"$here/illumina_sample_cram.sh" "$acc" "$pairs" "$work/reads/$acc" "$ref"
+			if [[ "$run_sampling" == cram ]]; then
+				"$here/illumina_sample_cram.sh" "$acc" "$pairs" "$work/reads/$acc" "$ref"
+			else
+				"$here/illumina_sample_sra.sh" "$acc" "$pairs" "$work/reads/$acc"
+			fi
 		fi
 		mkdir -p "$results/sampling"
 		cp "$work/reads/$acc.sampling.tsv" "$results/sampling/$acc.tsv"
-		cp "$work/reads/$acc.cram.tsv" "$results/sampling/$acc.cram.tsv"
+		cp "$work/reads/$acc.$run_sampling.tsv" "$results/sampling/$acc.$run_sampling.tsv"
 	else
 		[[ "$urls" == *";"* ]] || die "$acc has no paired FASTQ files at ENA"
 	fi
 	alpha=()
 	for i in 1 2; do
 		out="$work/reads/${acc}_$i.fastq"
-		if [[ "$sampling" == head ]] && [[ ! -s "$out" || "$(wc -l <"$out" | tr -d ' ')" -ne "$lines" ]]; then
+		if [[ "$run_sampling" == head ]] && [[ ! -s "$out" || "$(wc -l <"$out" | tr -d ' ')" -ne "$lines" ]]; then
 			url="https://$(cut -d';' -f"$i" <<<"$urls")"
 			echo "Downloading the first $pairs reads of $url ..."
 			# head closes the pipe early; curl and gzip then fail with
@@ -186,10 +197,10 @@ for acc in "${runs[@]}"; do
 		alpha+=("$a")
 	done
 	len="$(awk 'NR % 4 == 2 { print length($0) }' "$work/reads/${acc}_1.fastq" | sort -n | uniq | tr '\n' ',' | sed 's/,$//')"
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$acc" "$(meta study_accession)" "$(meta center_name)" \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$acc" "$(meta study_accession)" "$(meta center_name)" \
 		"$(meta instrument_model)" "$(meta library_layout)" "$(meta library_strategy)" "$(meta library_source)" \
 		"$(meta library_construction_protocol)" "$(meta nominal_length)" "$len" "${alpha[0]}" "${alpha[1]}" "$pairs" \
-		"$(md5of "$work/reads/${acc}_1.fastq")" "$(md5of "$work/reads/${acc}_2.fastq")" >>"$results/runs.tsv"
+		"$(md5of "$work/reads/${acc}_1.fastq")" "$(md5of "$work/reads/${acc}_2.fastq")" "$run_sampling" >>"$results/runs.tsv"
 done
 
 # 2-3. Classifiers.

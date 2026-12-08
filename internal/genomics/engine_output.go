@@ -328,10 +328,19 @@ func (e *Engine) readTags() string {
 	return strings.Join(fingerprinting.ReadTags(cust, ds), "\t")
 }
 
-// maxPhred returns the highest Phred score encoded in FASTQ output.
+// maxPhred returns the highest Phred score encoded in FASTQ output: for
+// binned Illumina qualities the profile's top value when it is above
+// maxIlluminaPhred (HiSeq X's Q42, #39).
 func (e *Engine) maxPhred() byte {
 	if e.isONT() {
 		return maxONTPhred
+	}
+	if e.binnedQualities() {
+		if prof, err := e.illuminaProfile(); err == nil {
+			if b := prof.Bins(); len(b) > 0 && b[len(b)-1] > maxIlluminaPhred {
+				return b[len(b)-1]
+			}
+		}
 	}
 	return maxIlluminaPhred
 }

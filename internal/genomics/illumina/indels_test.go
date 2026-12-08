@@ -115,7 +115,7 @@ func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 		}
 		return 1
 	}
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			recovery := recoveryFactors(t, p)
 			defer func(d string) { resultsDir = d }(resultsDir)
@@ -159,7 +159,7 @@ func TestCalibration_IndelRatesMatchRun(t *testing.T) {
 // deletion rates: each measured generated rate's 95 % interval overlaps
 // the real run's.
 func TestCalibration_IndelClosedLoop(t *testing.T) {
-	for _, p := range profiles {
+	for _, p := range binnedProfiles() {
 		dir := filepath.Join(indelRoot(p), "generated-"+p.Name)
 		if _, err := os.Stat(filepath.Join(dir, "indel_summary.tsv")); err != nil {
 			continue // not every profile was generated

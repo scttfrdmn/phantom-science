@@ -7,6 +7,7 @@ package genomics
 import (
 	"bytes"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -117,7 +118,13 @@ func TestIllumina_ProfileSelection(t *testing.T) {
 // every read, which keeps the run's level for reads of human composition,
 // not for uniform bases with fewer runs of A or T (0.1 to 0.14 higher
 // mean Q with it; illumina.TestCalibration_HomopolymerReads measures it
-// on reads from GRCh38).
+// on reads from GRCh38). A latent profile's level depends on the bases
+// (its context and GC shifts: uniform bases, GC-richer than human reads,
+// score 0.3 lower on read 1 and 1.0 on read 2 of hiseqx-err1289419), so
+// its mean Q per mate is the model's on uniform bases, drawn through the
+// package's API (within 4 standard errors of the difference, from the
+// reads' mean qualities); illumina.TestLatentCalibration_QualitiesMatchRun
+// measures the run's level on bases of the run's composition.
 func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 	for _, p := range illumina.Profiles() {
 		t.Run(p.Name, func(t *testing.T) {
@@ -134,17 +141,28 @@ func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			recs := parseFASTQ(t, buf.String())
-			var q [2]float64
+			var means [2][]float64
 			for i, r := range recs {
+				s := 0.0
 				for j := range len(r.qual) {
-					q[i%2] += float64(r.qual[j] - '!')
+					s += float64(r.qual[j] - '!')
 				}
+				means[i%2] = append(means[i%2], s/float64(len(r.qual)))
 			}
 			for m := range 2 {
-				got := q[m] / float64(len(recs)/2*c.ReadLength)
-				t.Logf("read %d: mean Q %.3f, run %.3f", m+1, got, p.Stats.MeanQ[m])
-				if math.Abs(got-p.Stats.MeanQ[m]) > 0.1 {
-					t.Errorf("read %d: mean Q %.3f, the run's %.3f", m+1, got, p.Stats.MeanQ[m])
+				got, gse := meanSE(means[m])
+				if p.Read1.Latent == nil {
+					t.Logf("read %d: mean Q %.3f, run %.3f", m+1, got, p.Stats.MeanQ[m])
+					if math.Abs(got-p.Stats.MeanQ[m]) > 0.1 {
+						t.Errorf("read %d: mean Q %.3f, the run's %.3f", m+1, got, p.Stats.MeanQ[m])
+					}
+					continue
+				}
+				want, wse := meanSE(latentUniformMeans(p, m, c.ReadLength, 8000))
+				tol := 4 * math.Hypot(gse, wse)
+				t.Logf("read %d: mean Q %.3f, the model's on uniform bases %.3f (tolerance %.3f; run %.3f)", m+1, got, want, tol, p.Stats.MeanQ[m])
+				if math.Abs(got-want) > tol {
+					t.Errorf("read %d: mean Q %.3f, the model's on uniform bases %.3f", m+1, got, want)
 				}
 			}
 			var sum float64
@@ -186,4 +204,36 @@ func TestIllumina_ProfilesFollowTheirRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// latentUniformMeans returns the mean qualities of mate m (0 or 1) of
+// pairs read pairs drawn from latent profile p on uniform bases.
+func latentUniformMeans(p *illumina.Profile, m, n, pairs int) []float64 {
+	r, sr := rand.New(rand.NewPCG(39, 43)), rand.New(rand.NewPCG(39, 44))
+	out := make([]float64, 0, pairs)
+	seq := make([]byte, n)
+	for range pairs {
+		d := p.Pairs.Draw(r, false)
+		for i := range seq {
+			seq[i] = "ACGT"[sr.IntN(4)]
+		}
+		s := 0.0
+		for _, v := range p.Params(m+1).QualitiesForDraw(r, seq, d[m]) {
+			s += float64(v)
+		}
+		out = append(out, s/float64(n))
+	}
+	return out
+}
+
+// meanSE returns the mean of v and its standard error.
+func meanSE(v []float64) (mean, se float64) {
+	for _, x := range v {
+		mean += x / float64(len(v))
+	}
+	ss := 0.0
+	for _, x := range v {
+		ss += (x - mean) * (x - mean)
+	}
+	return mean, math.Sqrt(ss / float64(len(v)-1) / float64(len(v)))
 }

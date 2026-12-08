@@ -198,6 +198,17 @@ func (p *Profile) Validate() error {
 	if err := p.Read2Failure.Validate(bins); err != nil {
 		return fmt.Errorf("%s: %w", p.Name, err)
 	}
+	if lp := p.Pairs.Latent; lp != nil {
+		if p.Read1.Latent == nil || p.Read2.Latent == nil || len(p.Pairs.Joint) > 0 {
+			return fmt.Errorf("%s: a latent pair coupling, but latent mates %t, %t and %d joint class rows", p.Name, p.Read1.Latent != nil, p.Read2.Latent != nil, len(p.Pairs.Joint))
+		}
+		if err := lp.validate(); err != nil {
+			return fmt.Errorf("%s: %w", p.Name, err)
+		}
+		if tails := p.Read1.Latent.TailRate > 0 || p.Read2.Latent.TailRate > 0; tails != lp.Tails {
+			return fmt.Errorf("%s: mates with tails %t, a pair coupling of tails %t", p.Name, tails, lp.Tails)
+		}
+	}
 	hj := p.Pairs.HomopolymerJoint
 	for _, joint := range [][][]float64{p.Pairs.Joint, hj[0], hj[1], hj[2], hj[3]} {
 		if len(joint) == 0 {
