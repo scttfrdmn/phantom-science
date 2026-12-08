@@ -1,0 +1,16 @@
+key	value
+runs	ERR194147 ERR194159 ERR194160 ERR194161 ERR194146 ERR194158 ERR1019034
+profiles	hiseq2000-err194147=ERR194147 hiseq2000-err194159=ERR194159 hiseq2000-err194160=ERR194160 hiseq2000-pooled=ERR194147+ERR194159+ERR194160
+pairs_per_run	200000
+instrument	Illumina HiSeq 2000
+sampling	sra
+seed	1
+model_reads	run_e2e_tests -platforms novaseq -reference -illumina-profile P -real-fastq RUN (paired, the profile's quality model and insert sizes), 200000 pairs; generated-P against the run of P
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+go	go version go1.27.4 darwin/arm64
+commit	2adc664
+python	Python 3.15.2
+date	2026-12-08

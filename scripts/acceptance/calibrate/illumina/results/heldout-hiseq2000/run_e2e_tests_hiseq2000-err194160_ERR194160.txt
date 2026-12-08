@@ -1,0 +1,52 @@
+E2E measurements: 1 platform(s), base seed 1, 35.0s
+Generated bases: reference /Users/scttfrdmn/.xtmp/ps39/hg38.primary.fa
+Illumina profile: hiseq2000-err194160
+
+READS (computed from the generated FASTQ)
+----------------------------------------------------------------------------------------------------
+Platform                   Reads       Bases   MeanLen  MinLen  MaxLen     N50   MeanQ     GC
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000       1000      150000     150.0     150     150     150   34.35 0.4057
+
+REAL VERSUS GENERATED (/Users/scttfrdmn/.xtmp/ps39/ho2k/reads/ERR194160_1.fastq + /Users/scttfrdmn/.xtmp/ps39/ho2k/reads/ERR194160_2.fastq; generated from reference /Users/scttfrdmn/.xtmp/ps39/hg38.primary.fa)
+----------------------------------------------------------------------------------------------------
+illumina_novaseq_6000: 200000 real pairs (mean Q 37.00, GC 0.3968), 200000 generated (mean Q 36.88, GC 0.4089, 101 bp)
+  read 2: real mean Q 36.36, GC 0.3975; generated mean Q 36.23, GC 0.4098
+  Read Features  Classifier                Holdout       Real vs real        Holdout  Real vs generated
+  1    sequence  multinomial naive Bayes    100000   0.5013 ±  0.0063  PASS   200000   0.5299 ±  0.0045
+  1    quality   logistic regression        100000   0.5019 ±  0.0063  PASS   200000   0.5648 ±  0.0045
+  1    combined  stacked NB score + LR      100000   0.5023 ±  0.0063  PASS   200000   0.5778 ±  0.0045
+  2    sequence  multinomial naive Bayes    100000   0.4989 ±  0.0063  PASS   200000   0.5337 ±  0.0045
+  2    quality   logistic regression        100000   0.4989 ±  0.0063  PASS   200000   0.5880 ±  0.0045
+  2    combined  stacked NB score + LR      100000   0.4989 ±  0.0063  PASS   200000   0.5993 ±  0.0045
+  pair pair      logistic regression        100000   0.5004 ±  0.0063  PASS   200000   0.6273 ±  0.0045
+  Features separating real (a) from generated (b), by effect size (b−a)/SD on the training reads:
+    1    sequence  GAAT                               real    0.00614  generated    0.00479  d  -0.131
+    1    sequence  ATTC                               real    0.00607  generated    0.00478  d  -0.124
+    1    sequence  CATT                               real    0.00685  generated    0.00588  d  -0.096
+    1    sequence  AATG                               real    0.00686  generated    0.00591  d  -0.093
+    1    sequence  CTGG                               real    0.00475  generated    0.00546  d  +0.092
+    1    quality   sd_qual                            real    3.54954  generated    3.77171  d  +0.110
+    1    quality   lowq_runs_per_100bp(Q<20)          real    0.92795  generated    1.09316  d  +0.066
+    1    quality   mean_qual_T                        real   36.75997  generated   36.59019  d  -0.050
+    1    quality   qual_frac_Q41                      real    0.27821  generated    0.27006  d  -0.044
+    1    quality   mean_qual_block_2/10               real   39.20406  generated   39.10985  d  -0.039
+    2    sequence  ATTC                               real    0.00614  generated    0.00476  d  -0.130
+    2    sequence  GAAT                               real    0.00601  generated    0.00481  d  -0.118
+    2    sequence  CAGC                               real    0.00401  generated    0.00468  d  +0.094
+    2    sequence  CATT                               real    0.00685  generated    0.00592  d  -0.091
+    2    sequence  CCAG                               real    0.00476  generated    0.00545  d  +0.090
+    2    quality   sd_qual                            real    3.83293  generated    4.21523  d  +0.164
+    2    quality   lowq_runs_per_100bp(Q<20)          real    1.45095  generated    1.67001  d  +0.064
+    2    quality   lowq_longest_run(Q<20)             real    1.24450  generated    1.46007  d  +0.050
+    2    quality   qual_frac_Q41                      real    0.26439  generated    0.25509  d  -0.050
+    2    quality   mean_qual_T                        real   36.13407  generated   35.98395  d  -0.033
+    pair pair      r2:sd_qual                         real    3.83293  generated    4.21523  d  +0.164
+    pair pair      pair_block_mean_corr               real    0.72304  generated    0.68599  d  -0.132
+    pair pair      r1:sd_qual                         real    3.54954  generated    3.77171  d  +0.110
+    pair pair      r1:lowq_runs_per_100bp(Q<20)       real    0.92795  generated    1.09316  d  +0.066
+    pair pair      r2:lowq_runs_per_100bp(Q<20)       real    1.45095  generated    1.67001  d  +0.064
+
+Failures: 0
+wrote /Users/scttfrdmn/.xtmp/ps39/ho2k/e2e/hiseq2000-err194160_ERR194160/e2e_results.json
+wrote /Users/scttfrdmn/.xtmp/ps39/ho2k/e2e/hiseq2000-err194160_ERR194160/e2e_summary.csv

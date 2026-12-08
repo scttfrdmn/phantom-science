@@ -1,0 +1,12 @@
+key	value
+pairs	200000
+lowq_threshold	20
+poor_mate_min_lowq_bases	5
+lowq_count_correlation	0.579307
+frac_r1_poor	0.111855
+frac_r2_poor	0.16754
+frac_both_poor	0.070455
+frac_both_poor_if_independent	0.0187402
+both_poor_ratio	3.75957
+lowq30_count_correlation	0.663585
+block_mean_correlation	0.685932

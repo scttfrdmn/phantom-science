@@ -1,0 +1,7 @@
+key	value
+spots	611420429
+paired_spots	611420429
+sra	https://sra-pub-run-odp.s3.amazonaws.com/sra/ERR1019034/ERR1019034
+fastq_dump	3.4.1
+windows	100
+pairs_per_window	2000
