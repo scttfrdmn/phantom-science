@@ -1,0 +1,3 @@
+read	chrom	pos	mate	op	bases	class	copies	size	cycle	quals
+ERR194159.703547115	chr12	87486528	1	D	ATGT	str	2	1	56	41,41
+ERR194159.378289136	chr9	106221540	1	D	A	hp	1	1	87	7,10

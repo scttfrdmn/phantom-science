@@ -1,0 +1,7 @@
+set	role	study	center	library_protocol	nominal_insert	pairs	md5_r1	md5_r2
+ERR194147	fitted	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	c2e3da7e18941d087bf5d00df55215d9	5e19a8ce381667c3d4b404f2ca9faf0f
+ERR194159	fitted	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	3afeb65906ee231c13ecf30dbf84db53	cadf660ff5281e9606447173325663f5
+ERR194160	fitted	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	70c07d4478f2c053e4eed36bc071664b	26446178ee8c0b34fe6b66fcba1c1acf
+pooled	pool	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	c2e3da7e18941d087bf5d00df55215d9	5e19a8ce381667c3d4b404f2ca9faf0f
+pooled	pool	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	3afeb65906ee231c13ecf30dbf84db53	cadf660ff5281e9606447173325663f5
+pooled	pool	PRJEB3381	Illumina Cambridge Ltd.;ILLUMINA		300	1000000	70c07d4478f2c053e4eed36bc071664b	26446178ee8c0b34fe6b66fcba1c1acf

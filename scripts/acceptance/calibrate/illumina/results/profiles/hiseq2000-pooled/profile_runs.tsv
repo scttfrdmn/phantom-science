@@ -1,0 +1,4 @@
+accession	study	instrument	center	library	nominal_insert	read_length	pairs	md5_r1	md5_r2
+ERR194147	PRJEB3381	Illumina HiSeq 2000	Illumina Cambridge Ltd.;ILLUMINA	not recorded (nominal insert 300)	300	101	200000	72e26b30ad6273c6815e34d535135e72	28c9fda680ad8f391404b53305ab4e0b
+ERR194159	PRJEB3381	Illumina HiSeq 2000	Illumina Cambridge Ltd.;ILLUMINA	not recorded (nominal insert 300)	300	101	200000	a83c11cd7684c6ae01f69da066e7e888	103d669786e318cbbc48bea9cdf8ce05
+ERR194160	PRJEB3381	Illumina HiSeq 2000	Illumina Cambridge Ltd.;ILLUMINA	not recorded (nominal insert 300)	300	101	200000	7d8929b7f08717dbbae5ae683a91c2c8	ac8e6703eb039fc43fda2e2317a764f2

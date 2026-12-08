@@ -1,0 +1,19 @@
+key	value
+runs	ERR194147:1000000 ERR194159:1000000 ERR194160:1000000
+heldout	
+pool	ERR194147 ERR194159 ERR194160 (1000000 pairs each)
+instrument	Illumina HiSeq 2000
+sampling	sra
+bins	2,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41
+profiles	hiseq2000-pooled=pooled hiseq2000-err194147=ERR194147 hiseq2000-err194159=ERR194159 hiseq2000-err194160=ERR194160
+generated	 (seed 30)
+floor	 (seed 30, errors substitutions)
+recovery	 (seed 31, the model before the recovery refit)
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+go	go version go1.27.4 darwin/arm64
+commit	72cb549
+python	Python 3.15.2
+date	2026-12-08

@@ -1,0 +1,12 @@
+key	value
+source	ENA ERR194160, 200000 read pairs from windows of the run's SRA spots (illumina_sample_sra.sh; Illumina HiSeq 2000, PAIRED WGS, nominal insert 300)
+reads_per_mate	200000
+reads_md5	7d8929b7f08717dbbae5ae683a91c2c8,ac8e6703eb039fc43fda2e2317a764f2
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+python	Python 3.15.2
+model	latent
+numpy	2.5.5
+date	2026-12-08

@@ -1,0 +1,12 @@
+key	value
+name	hiseq2000-pooled
+accession	ERR194147,ERR194159,ERR194160
+study	PRJEB3381,PRJEB3381,PRJEB3381
+instrument	Illumina HiSeq 2000
+center	several (profile_runs.tsv)
+library	several (profile_runs.tsv)
+id	hiseq2000pooled
+pairs_per_run	200000
+sampling	the pairs of 100 windows of 2000 pairs spread evenly over each run's SRA spots (illumina_sample_sra.sh; sampling_ACCESSION.tsv)
+pairs	600000
+results	scripts/acceptance/calibrate/illumina/results/profiles/hiseq2000-pooled

@@ -1,0 +1,10 @@
+key	value
+name	hiseq2000-err194160
+accession	ERR194160
+study	PRJEB3381
+instrument	Illumina HiSeq 2000
+center	Illumina Cambridge Ltd.;ILLUMINA
+library	not recorded (nominal insert 300)
+sampling	the pairs of 100 windows of 2000 pairs spread evenly over each run's SRA spots (illumina_sample_sra.sh; sampling_ACCESSION.tsv)
+pairs	200000
+results	scripts/acceptance/calibrate/illumina/results/profiles/ERR194160

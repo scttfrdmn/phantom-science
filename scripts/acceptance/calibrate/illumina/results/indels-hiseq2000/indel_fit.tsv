@@ -1,0 +1,126 @@
+section	key	class	parameter	value
+shape	pooled			
+fit	I	hp	intercept_a	-12.9507
+fit	I	hp	slope_b	0.471608
+fit	I	hp	observed	10
+fit	I	hp	expected	10
+fit	I	hp	deviance	10.55
+fit	I	hp	points	21
+fit	I	str	intercept_a	-11.1919
+fit	I	str	slope_b	0.374555
+fit	I	str	observed	3
+fit	I	str	expected	3
+fit	I	str	deviance	5.126
+fit	I	str	points	17
+fit	I	bg	rate	2.18903e-06
+fit	I	bg	observed	9
+fit	D	hp	intercept_a	-11.589
+fit	D	hp	slope_b	0.415089
+fit	D	hp	observed	35
+fit	D	hp	expected	35
+fit	D	hp	deviance	24.5
+fit	D	hp	points	21
+fit	D	str	intercept_a	-11.0041
+fit	D	str	slope_b	0.457545
+fit	D	str	observed	4
+fit	D	str	expected	4
+fit	D	str	deviance	14.21
+fit	D	str	points	17
+fit	D	bg	rate	2.43225e-06
+fit	D	bg	observed	10
+sizes_events	I	hp<10		9
+sizes_events	I	hp10+		1
+sizes_events	I	str		3
+sizes_events	I	bg		9
+sizes_events	D	hp<10		33
+sizes_events	D	hp10+		2
+sizes_events	D	str		4
+sizes_events	D	bg		10
+dependence	I	cycle	chi2	chi2=1.72 df=4 p=0.787 blocks=1-30,31-60,61-90,91-120,121+ events=0,7,14,1,0
+dependence	D	cycle	chi2	chi2=6.44 df=4 p=0.168 blocks=1-30,31-60,61-90,91-120,121+ events=2,17,26,4,0
+dependence	I	mate	binomial	mate1=11 mate2=11 p=1
+dependence	D	mate	binomial	mate1=24 mate2=25 p=1
+quality	inserted	2		0
+quality	inserted	5		0.031746
+quality	inserted	6		0
+quality	inserted	7		0.031746
+quality	inserted	8		0
+quality	inserted	9		0
+quality	inserted	10		0.015873
+quality	inserted	11		0
+quality	inserted	12		0
+quality	inserted	13		0
+quality	inserted	14		0
+quality	inserted	15		0.031746
+quality	inserted	16		0
+quality	inserted	17		0
+quality	inserted	18		0
+quality	inserted	19		0
+quality	inserted	20		0.031746
+quality	inserted	21		0
+quality	inserted	22		0.015873
+quality	inserted	23		0
+quality	inserted	24		0.015873
+quality	inserted	25		0
+quality	inserted	26		0
+quality	inserted	27		0.015873
+quality	inserted	28		0.015873
+quality	inserted	29		0.015873
+quality	inserted	30		0.015873
+quality	inserted	31		0.015873
+quality	inserted	32		0.015873
+quality	inserted	33		0.015873
+quality	inserted	34		0
+quality	inserted	35		0.126984
+quality	inserted	36		0.0793651
+quality	inserted	37		0.015873
+quality	inserted	38		0.031746
+quality	inserted	39		0.047619
+quality	inserted	40		0.111111
+quality	inserted	41		0.301587
+quality	deletion_flank	2		0
+quality	deletion_flank	5		0.204082
+quality	deletion_flank	6		0.0204082
+quality	deletion_flank	7		0.173469
+quality	deletion_flank	8		0.0510204
+quality	deletion_flank	9		0.0102041
+quality	deletion_flank	10		0
+quality	deletion_flank	11		0.0102041
+quality	deletion_flank	12		0.0204082
+quality	deletion_flank	13		0.0102041
+quality	deletion_flank	14		0.0204082
+quality	deletion_flank	15		0.0306122
+quality	deletion_flank	16		0
+quality	deletion_flank	17		0.0102041
+quality	deletion_flank	18		0.0204082
+quality	deletion_flank	19		0
+quality	deletion_flank	20		0.0714286
+quality	deletion_flank	21		0
+quality	deletion_flank	22		0.0102041
+quality	deletion_flank	23		0.0102041
+quality	deletion_flank	24		0.0408163
+quality	deletion_flank	25		0.0102041
+quality	deletion_flank	26		0.0306122
+quality	deletion_flank	27		0.0102041
+quality	deletion_flank	28		0.0102041
+quality	deletion_flank	29		0.0204082
+quality	deletion_flank	30		0
+quality	deletion_flank	31		0.0102041
+quality	deletion_flank	32		0
+quality	deletion_flank	33		0.0306122
+quality	deletion_flank	34		0.0102041
+quality	deletion_flank	35		0
+quality	deletion_flank	36		0.0102041
+quality	deletion_flank	37		0
+quality	deletion_flank	38		0
+quality	deletion_flank	39		0
+quality	deletion_flank	40		0
+quality	deletion_flank	41		0.142857
+profile	hiseq2000-pooled	pooled	I	observed=22 expected=22 scale=1 rate=5.35095e-06 ci=[3.35341e-06,8.10141e-06] bases=4111416
+profile	hiseq2000-pooled	pooled	D	observed=49 expected=49 scale=1 rate=1.1918e-05 ci=[8.81703e-06,1.57563e-05] bases=4111416
+profile	hiseq2000-err194147	ERR194147	I	observed=11 expected=10.5572 scale=1.04195 rate=5.58675e-06 ci=[2.78888e-06,9.99623e-06] bases=1968946
+profile	hiseq2000-err194147	ERR194147	D	observed=27 expected=23.4936 scale=1.14925 rate=1.37129e-05 ci=[9.0369e-06,1.99516e-05] bases=1968946
+profile	hiseq2000-err194159	ERR194159	I	observed=7 expected=4.6475 scale=1.50619 rate=8.04378e-06 ci=[3.23402e-06,1.65733e-05] bases=870238
+profile	hiseq2000-err194159	ERR194159	D	observed=11 expected=10.3822 scale=1.0595 rate=1.26402e-05 ci=[6.30995e-06,2.26168e-05] bases=870238
+profile	hiseq2000-err194160	ERR194160	I	observed=6 expected=6.79532 scale=0.88296 rate=4.71612e-06 ci=[1.73073e-06,1.0265e-05] bases=1272232
+profile	hiseq2000-err194160	ERR194160	D	observed=13 expected=15.1242 scale=0.859552 rate=1.02183e-05 ci=[5.44079e-06,1.74735e-05] bases=1272232

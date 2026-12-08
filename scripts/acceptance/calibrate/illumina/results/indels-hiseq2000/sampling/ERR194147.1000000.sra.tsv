@@ -1,0 +1,7 @@
+key	value
+spots	795505905
+paired_spots	786960431
+sra	https://sra-pub-run-odp.s3.amazonaws.com/sra/ERR194147/ERR194147
+fastq_dump	3.4.1
+windows	200
+pairs_per_window	5000

@@ -25,6 +25,17 @@ package illumina
 // NovaSeq profiles' further effects (GC bias, read-through, read-2
 // failures, channels, homopolymers, read names).
 //
+// The HiSeq 2000 profiles (#39, #43: hiseq2000-pooled,
+// hiseq2000-err194147, hiseq2000-err194159, hiseq2000-err194160), fitted
+// to Illumina Platinum Genomes runs (PRJEB3381) the same way, are of the
+// latent model too, over their runs' 38 unbinned values (Q2, Q5 to Q41).
+// Their pairs were taken from windows over each run's NCBI SRA spots
+// (illumina_sample_sra.sh): the ENA FASTQ of these runs are in the order of
+// the coordinate-sorted BAM they were submitted as, mitochondrial reads
+// first. Their indel errors are fitted to their runs as the HiSeq X
+// profiles' are (results/indels-hiseq2000, profile_indels_hiseq2000.go);
+// they have no further effects either.
+//
 // A pooled profile (#36, novaseq6000-pooled) is fitted by the same
 // pipeline to equal numbers of read pairs of several runs together
 // (illumina_calibrate.sh with several runs in ACCESSION): it aims at the
@@ -152,11 +163,12 @@ type Profile struct {
 const DefaultProfile = "novaseq6000-pooled"
 
 // profiles lists the fitted profiles, the default first: the NovaSeq 6000
-// profiles of the binned model, then the HiSeq X Ten profiles of the latent
-// model (#39).
+// profiles of the binned model, then the HiSeq X Ten and HiSeq 2000
+// profiles of the latent model (#39, #43).
 var profiles = []*Profile{
 	&profilePOOLED, &profileDRR394916, &profileDRR276626, &profileERR15600747,
 	&profileHISEQXPOOLED, &profileERR1289419, &profileERR1407995, &profileERR1344066,
+	&profileHISEQ2000POOLED, &profileERR194147, &profileERR194159, &profileERR194160,
 }
 
 // ProfileNames returns the names of the fitted profiles, the default first.
