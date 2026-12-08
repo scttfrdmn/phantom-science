@@ -29,7 +29,8 @@ on `main` but not in a tagged release yet.
   (200,000 read pairs each, aligned to GRCh38;
   `scripts/acceptance/illumina_calibrate.sh`). The default profile is
   `novaseq6000-pooled` (since 0.15.0), fitted to three runs together; see
-  the profile table below.
+  the profile table below. HiSeq X Ten and HiSeq 2000 profiles (since
+  0.19.0) have a quality model of their own, described after the table.
   - qualities in the four values NovaSeq 6000 writes (Q2, Q11, Q25, Q37),
     from per-read quality classes and per-cycle fractions; generated reads
     match their runs' per-cycle fractions and mean quality (default: R1
@@ -100,6 +101,14 @@ on `main` but not in a tagged release yet.
   | `novaseq6000-drr394916` (default in 0.13.0–0.14.0) | DRR394916 | TruSeq PCR-free | 35.3 / 34.6 | 90.3 / 86.9% | 560 ± 115 |
   | `novaseq6000-drr276626` (default before 0.13.0) | DRR276626 | not recorded | 36.2 / 36.1 | 95.4 / 94.7% | 455 ± 100 |
   | `novaseq6000-err15600747` | ERR15600747 | SureSelect QXT | 34.6 / 34.3 | 86.5 / 85.5% | 390 ± 150 |
+  | `hiseqx-pooled` | ERR1289419 + ERR1407995 + ERR1344066 (HGDP, 200,000 pairs each) | HiSeq X PCR-free | 39.9 / 36.6 | 95.2 / 84.7% | 430 ± 85 |
+  | `hiseqx-err1289419` | ERR1289419 | HiSeq X PCR-free | 40.0 / 36.8 | 95.5 / 85.5% | 415 ± 85 |
+  | `hiseqx-err1407995` | ERR1407995 | HiSeq X PCR-free | 39.9 / 36.6 | 95.2 / 84.6% | 430 ± 85 |
+  | `hiseqx-err1344066` | ERR1344066 | HiSeq X PCR-free | 39.8 / 36.4 | 94.9 / 83.9% | 445 ± 85 |
+  | `hiseq2000-pooled` | ERR194147 + ERR194159 + ERR194160 (Platinum Genomes, 200,000 pairs each) | not recorded | 36.7 / 36.2 | 93.6 / 91.2% | 310 ± 70 |
+  | `hiseq2000-err194147` | ERR194147 | not recorded | 36.6 / 36.0 | 93.2 / 90.9% | 320 ± 70 |
+  | `hiseq2000-err194159` | ERR194159 | not recorded | 36.6 / 36.1 | 93.4 / 91.0% | 315 ± 65 |
+  | `hiseq2000-err194160` | ERR194160 | not recorded | 37.0 / 36.4 | 94.3 / 91.7% | 300 ± 65 |
 
   A single-run profile reproduces its run (pair classifier 0.55–0.58
   against it), not other runs: against three held-out runs the closest
@@ -149,9 +158,40 @@ on `main` but not in a tagged release yet.
   adapters differ). It is
   not validated beyond 151 cycles
   or for other instruments (MiSeq writes unbinned qualities; NovaSeq X uses other
-  values). The model takes any run's binned values (since 0.17.0), but HiSeq X
-  Ten profiles fitted to HGDP runs did not reproduce their runs and are not
-  shipped (#39; `docs/SCIENTIFIC_VALIDATION.md`). `illumina.quality_model: linear`
+  values). The model takes any run's binned values (since 0.17.0).
+  The HiSeq X Ten and HiSeq 2000 profiles (since 0.19.0; #39, #43;
+  `--illumina-profile hiseqx-pooled`, `hiseq2000-pooled` or a single run's)
+  have a latent quality model instead of read classes: each read has a
+  level and a slope, coupled between the mates, and a latent quality that
+  wanders along the read (an AR(1) process with noise, shifted by the 4-base
+  context and the read's GC), cut at each cycle's thresholds into the run's
+  values (HiSeq X Ten's eight, Q0/7/11/22/27/32/37/42, 2×151; HiSeq 2000's
+  unbinned Q2 and Q5–Q41, 2×101, with its per-cycle caps on the top value);
+  values repeat as often as in the run, the poorest reads never reach the
+  top value, and failed reads end in no-calls.
+  HiSeq X Ten: a single-run profile scores 0.62–0.64 against its run (pair
+  classifier; 0.18.0's binned profiles scored 0.86–0.89), and
+  `hiseqx-pooled` 0.64–0.71 against four never-fitted HGDP runs, within the
+  other runs' scores against each (at the top for ERR1305579), and 0.906
+  against a Duke-NUS run, within the 0.883–0.924 of every other run against
+  it; for a run like HGDP's, the single-run profile nearest in mean quality
+  is closer still (0.63–0.66). Real HiSeq X reads 2 have more, shorter runs
+  of calls below Q20 than generated ones.
+  HiSeq 2000: a single-run profile scores 0.60–0.64 against its run, and
+  `hiseq2000-pooled` 0.633–0.677 against three never-fitted Platinum runs,
+  where the other Platinum runs score 0.584–0.672 against them (within
+  their spread for two, 0.005 above it for ERR194146); against a run of
+  another pipeline (SGDP ERR1019034, whose software marks the ends of
+  12–17 % of reads with Q2) it scores 0.852, outside its real runs'
+  0.803–0.824. Generated HiSeq 2000 reads vary more along a read than real
+  ones (read-2 SD of quality 4.1–4.2 against 3.8–3.9).
+  These profiles have errors and indel errors at their runs' rates but none
+  of the NovaSeq profiles' further effects (homopolymer, GC quality,
+  channels, library GC bias, read-through); their reads are named as
+  NovaSeq 6000 names them and are `read_length` long: set 101 for the HiSeq
+  2000 runs' length (longer reads take the last cycle's thresholds, not
+  validated; #53)
+  (`docs/SCIENTIFIC_VALIDATION.md`). `illumina.quality_model: linear`
   restores the old ramp (`base_quality` minus `quality_decay` per base, no
   errors). The `sequencer_model`, `flow_cell_type` and `q30_percentage` config
   fields do not change the output.

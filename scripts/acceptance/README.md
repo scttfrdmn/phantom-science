@@ -13,6 +13,7 @@ is missing.
 | `transcriptome_bambu.sh` | Bambu quantification and novel-isoform discovery on simulated cDNA | #13 | Completed on GRCh38 chr22 / GENCODE v49: count Pearson 0.872, Spearman 0.832; novel precision 0.90, recall 0.55 |
 | `pycoqc.sh` | PycoQC reads a generated `sequencing_summary.txt` | #16 | Passed: PycoQC 2.5.2 counted all 537 reads |
 | `illumina_heldout.sh` | The Illumina run profiles (three single-run, one pooled) against three held-out NovaSeq 6000 runs and against real-run-vs-real-run distances | #35, #36 | Run 2026-10-25: results in `calibrate/illumina/results/heldout/` (see below) |
+| `illumina_heldout.sh`, HiSeq | The HiSeq X Ten and HiSeq 2000 run profiles (latent quality model) against their runs, never-fitted runs of the same instrument and real-run-vs-real-run distances | #39, #43 | Run 2026-12-08: results in `calibrate/illumina/results/heldout-hiseqx/` and `heldout-hiseq2000/` (see below) |
 | `illumina_indels.sh` | Illumina indel error rates where mates overlap (three fitted runs, their pool, three held-out runs), the fit of the indel model, and the closed loop on generated reads | #30 | Run 2026-10-25: results in `calibrate/illumina/results/indels/` (see below) |
 | `illumina_gcbias.sh` | Library GC bias: fragment GC of real pairs against reads generated without the bias, each profile's fit, the closed loop, the never-fitted runs at their own insert sizes, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/gcbias/` (see below) |
 | `illumina_readthrough.sh` | Adapter read-through of short inserts and read-2 failures: each run's share and calls, each profile's fit, the closed loop, and the classifiers | #36 | Run 2026-12-04: results in `calibrate/illumina/results/readthrough/` (see below) |
@@ -313,6 +314,68 @@ index.
 | generated, novaseq6000-pooled | 3,000,000 | 4.6·10⁻⁶ (3.4-6.1), 50 | 7.4·10⁻⁶ (5.9-9.2), 81 |
 | generated, novaseq6000-err15600747 | 2,000,000 | 5.2·10⁻⁶ (4.6-6.0), 230 | 7.8·10⁻⁶ (7.0-8.7), 342 |
 | generated without indel errors (floor) | 2,000,000 | 1.1·10⁻⁷ (0.4-2.7), 5 | 2.0·10⁻⁷ (0.9-3.9), 9 |
+
+## HiSeq X Ten and HiSeq 2000 profiles (#39, #43)
+
+```sh
+# a profile of the latent quality model (fit_latent.py needs numpy)
+ACCESSION=ERR1289419 INSTRUMENT="HiSeq X Ten" MODEL=latent SAMPLING=cram \
+    PROFILE=hiseqx-err1289419 scripts/acceptance/illumina_calibrate.sh hg38.primary.fa
+ACCESSION=ERR194147 INSTRUMENT="Illumina HiSeq 2000" MODEL=latent SAMPLING=sra \
+    PROFILE=hiseq2000-err194147 scripts/acceptance/illumina_calibrate.sh hg38.primary.fa
+# pooled: ACCESSION="ERR194147 ERR194159 ERR194160" ID=hiseq2000pooled
+#   RESULTS=.../results/profiles/hiseq2000-pooled GO_OUT=internal/genomics/illumina/profile_hiseq2000_pooled.go
+
+# held out
+RUNS="ERR194147 ERR194159 ERR194160 ERR194161 ERR194146 ERR194158 ERR1019034" \
+PROFILES="hiseq2000-err194147=ERR194147 hiseq2000-err194159=ERR194159 hiseq2000-err194160=ERR194160 hiseq2000-pooled=ERR194147+ERR194159+ERR194160" \
+INSTRUMENT="Illumina HiSeq 2000" SAMPLING=sra MAX_BINS=41 BINS=2,5,6,...,41 \
+RESULTS=scripts/acceptance/calibrate/illumina/results/heldout-hiseq2000 \
+    scripts/acceptance/illumina_heldout.sh hg38.primary.fa
+```
+
+`MODEL=latent` fits the latent quality model (`fit_latent.py`,
+`internal/genomics/illumina/latent.go`) instead of the read classes; the
+class, context, mate-coupling and structure steps are skipped.
+`fit_latent.py` writes `latent.tsv` (the model), `latent_fit.tsv` (each
+fitted statistic, real and model) and `latent_reads.tsv` (the tables the
+Go tests draw reads from), and `fit_illumina.py` the profile's Go file.
+HGDP's HiSeq X runs (PRJEB6463) are taken from 500 windows over chr1–22 of
+their submitted CRAM (`SAMPLING=cram`, `illumina_sample_cram.sh`), because
+their ENA FASTQ are in coordinate order. The Platinum Genomes HiSeq 2000
+runs (PRJEB3381) were submitted as coordinate-sorted BAM without an index
+and their ENA FASTQ start with chrM, so `SAMPLING=sra`
+(`illumina_sample_sra.sh`, needs `fastq-dump` of NCBI sra-tools) takes the
+pairs from windows spread evenly over the run's paired SRA spots
+(`fastq-dump -N/-X`; the end of the paired spots is found by bisection,
+because the SRA loader puts unpaired reads last); the windows and the SRA
+file are recorded in `sampling_ACCESSION.tsv` and `sra_ACCESSION.tsv`. A run
+submitted as FASTQ (ERR1391648) is streamed from ENA either way. With the
+reads downloaded, each held-out run takes about an hour on 14 cores.
+
+Pair classifier of `hiseq2000-pooled` against the never-fitted runs, and
+the other real runs' scores against them (`results/heldout-hiseq2000/`):
+
+| Run | hiseq2000-pooled | Real runs (Platinum) |
+|---|---|---|
+| ERR194161 | 0.633 | 0.584–0.668 |
+| ERR194158 | 0.643 | 0.618–0.672 |
+| ERR194146 | 0.677 | 0.642–0.672 |
+| ERR1019034 (SGDP, another pipeline) | 0.852 | 0.803–0.824 |
+
+And of `hiseqx-pooled` (`results/heldout-hiseqx/`, which replaces the
+binned profiles' results of 0.18.0):
+
+| Run | hiseqx-pooled | Real runs (HGDP) |
+|---|---|---|
+| ERR1451383 | 0.676 | 0.574–0.733 |
+| ERR1252291 | 0.642 | 0.572–0.736 |
+| ERR1305579 | 0.666 | 0.590–0.665 |
+| ERR1349880 | 0.707 | 0.594–0.766 |
+| ERR1391648 (Duke-NUS, another pipeline) | 0.906 | 0.883–0.924 |
+
+Against their own runs the single-run profiles score 0.598–0.644 (HiSeq
+2000) and 0.624–0.638 (HiSeq X); see `docs/SCIENTIFIC_VALIDATION.md`.
 
 ## illumina_gcbias.sh (#36)
 

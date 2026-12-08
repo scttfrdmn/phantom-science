@@ -133,69 +133,176 @@ count correlation 0.56 in the pooled reads, against 0.37–0.58 in the fitted
 runs and 0.59–0.62 in the held-out runs); its inserts (lognormal 465 ± 140) are the
 pooled libraries', larger than the held-out runs'.
 
-**HiSeq X Ten (#39): measured, not shipped.** The binned model takes any
-run's binned values (`QualityParams.Bins`: the no-call, K lower bins, the top
-value); NovaSeq 6000 is K = 2 and its output is byte-identical to before.
+**HiSeq X Ten and HiSeq 2000 (#39, #43): the latent quality model.** The
+read classes of the NovaSeq profiles cannot carry these runs. Binned HiSeq X
+profiles (0.18.0) scored 0.858–0.890 against their own runs: HiSeq X read 2
+is 40–82 % lower-bin calls in late cycles, so the classes, which multiply
+per-cycle curves, saturate, and real qualities wander in runs along a read
+where the classes switch between bins at random. HiSeq 2000 writes 38
+unbinned values (Q2, Q5–Q41). The HiSeq profiles instead give each read a
+latent quality at each cycle (`internal/genomics/illumina/latent.go`),
 
-**Runs.** Three HGDP runs were fitted singly and pooled: ERR1289419,
-ERR1407995 and ERR1344066 (PRJEB6463, Wellcome Sanger Institute, HiSeq X Ten,
-PCR-free, 2×151, HCS 3.3.39 / RTA 2.7.1). Each gave 200,000 pairs from 500
-windows over chr1–22 of its submitted CRAM; HGDP's ENA FASTQ are in coordinate
-order. Four runs were never fitted: ERR1451383, ERR1252291, ERR1305579 and
-ERR1349880.
+    z(c) = a·U(g) + b·h·c/100 + x(c) + e(c) + δ(context) + γ(GC bin),
 
-**Quality values.** These runs write Q0, 7, 11, 22, 27, 32, 37 and 42 (Q42 is
-76–84 % of read-1 calls), and never write Q42 in cycles 1–5; the model draws
-those cycles from their measured distributions (`QualityParams.Head`). Other
-HiSeq X software writes other values: RTA 2.7.6 writes Q0/8/12/22/27/32/37/41,
-and RTA 2.2.1 writes Q0/12/22/27/32/37/41.
+and write the value whose interval of the cycle's thresholds holds it:
+- g and h are the read's standard normal level and slope; U is the level's
+  quantile function on a grid; the mates' (g, h) are correlated by a fitted
+  4 × 4 correlation;
+- x is an AR(1) process along the read and e white noise;
+- δ shifts z by the cycle's 4-base context, γ the read by its GC.
+
+Each cycle draws one uniform, which decides a no-call (the cycle's rate),
+a copy of the previous value (a probability per value, only to a cycle that
+writes that value and the same top value as the cycle before) or z cut at
+the cycle's thresholds. The poorest reads never write the top value
+(`TopCap`: 15–17 % of HiSeq 2000 reads 1 never reach Q41; the latent process
+alone would take them there now and then), and a failed read ends in
+no-calls (`TailRate`, `TailStart`: 0.13–0.9 % of a HiSeq 2000 run's
+reads 2, the mates failing together). Measured on the values' normal scores
+(each value replaced by the standard normal quantile of the middle of its
+share at the cycle), this is the runs' structure: in hiseq2000-pooled's reads 1 the
+scores of cycles 1 and 40 apart correlate 0.76 and 0.46, a read's mean score
+varies with SD 0.64 and its slope with SD 0.88 per 100 cycles, the residual
+correlates 0.45 at lag 1, and the mates' mean scores correlate 0.72; HiSeq X
+reads are more alike (hiseqx-pooled: 0.60 and 0.37, SD 0.39 and 0.33,
+residual 0.33, mates 0.65).
+
+**Fit.** `fit_latent.py` (`illumina_calibrate.sh MODEL=latent`, numpy)
+fits the scalars by indirect inference: Gauss-Newton steps on the
+correlations along a read (lags 1–40), the SD and correlation of the reads'
+mean and slope, the residual's lags 1–5 and the mates' correlations,
+measured on reads simulated from the model with the run's bases; an
+iteration more than 1.25 times worse than the best returns to the best with
+half the step. U is fitted to the quantiles of the reads' mean scores, the
+copy probabilities to P(same | value), δ and γ to the mean score by context
+and by GC bin, TopCap to the share of reads without the top value, and the
+thresholds cycle by cycle so that each cycle's shares are the run's. The
+largest error over the fitted statistics is 0.012–0.015 (HiSeq X) and
+0.020–0.024 (HiSeq 2000). `latent_calibration_test.go` checks every
+profile against its run's tables in `results/profiles/`: shares per cycle,
+calls below the top value per read, repeat rates, mean quality and the
+structure. A refit from the committed tables gives identical profiles.
+
+**HiSeq X Ten runs.** Three HGDP runs are fitted singly and pooled:
+ERR1289419, ERR1407995 and ERR1344066 (PRJEB6463, Wellcome Sanger Institute,
+PCR-free, 2×151, HCS 3.3.39 / RTA 2.7.1), 200,000 pairs each from 500
+windows over chr1–22 of the submitted CRAM (HGDP's ENA FASTQ are in
+coordinate order). They write Q0, 7, 11, 22, 27, 32, 37 and 42 (Q42 is
+76–84 % of read-1 calls) and no Q42 in cycles 1–5. Held out: the HGDP runs
+ERR1451383, ERR1252291, ERR1305579 and ERR1349880, and ERR1391648
+(PRJEB13761, Duke-NUS, another centre and pipeline, which writes no-calls
+as Q2), its first 200,000 pairs from ENA. Other HiSeq X software writes
+other values: RTA 2.7.6 writes Q0/8/12/22/27/32/37/41, and RTA 2.2.1 writes
+Q0/12/22/27/32/37/41.
 
 Pair classifier, profile × run (`results/heldout-hiseqx/profile_matrix.tsv`;
 own run in bold):
 
-| Profile | ERR1289419 | ERR1407995 | ERR1344066 | ERR1451383 | ERR1252291 | ERR1305579 | ERR1349880 |
+| Profile | ERR1289419 | ERR1407995 | ERR1344066 | ERR1451383 | ERR1252291 | ERR1305579 | ERR1349880 | ERR1391648 |
+|---|---|---|---|---|---|---|---|---|
+| hiseqx-err1289419 | **0.638** | 0.656 | 0.669 | 0.692 | 0.640 | 0.662 | 0.723 | 0.909 |
+| hiseqx-err1407995 | 0.649 | **0.624** | 0.709 | 0.743 | 0.648 | 0.697 | 0.772 | 0.894 |
+| hiseqx-err1344066 | 0.697 | 0.736 | **0.634** | 0.627 | 0.693 | 0.676 | 0.653 | 0.921 |
+| hiseqx-pooled | **0.647** | **0.663** | **0.652** | 0.676 | 0.642 | 0.666 | 0.707 | 0.906 |
+
+Real run vs real run: 0.572–0.766 between the HGDP runs (median 0.639),
+0.883–0.924 against ERR1391648; 0.671 over all 28 pairs.
+
+**Verdict (HiSeq X).**
+- Each profile is closest to its own run: pair 0.624–0.638 (read-1 quality
+  0.576–0.595), against 0.858–0.890 for 0.18.0's binned profiles, and still
+  further than the NovaSeq profiles from theirs (0.551–0.583).
+- Against the never-fitted HGDP runs `hiseqx-pooled` scores 0.676
+  (ERR1451383), 0.642 (ERR1252291), 0.666 (ERR1305579) and 0.707
+  (ERR1349880), each within the other HGDP runs' scores against that run
+  (0.574–0.733, 0.572–0.736, 0.590–0.665 and 0.594–0.766; ERR1305579 at the
+  top, 0.0004 above it), and 0.906 against ERR1391648, within the 0.883–0.924
+  of every other run against it. Over the five held-out runs its medians are
+  0.640 (read-1 quality), 0.638 (read-2 quality) and 0.676 (pair), at the
+  real-run medians (0.640, 0.611, 0.671).
+- Unlike HiSeq 2000, the single-run profile nearest a HGDP run in mean
+  quality (`profile_matching.tsv`) is closer than the pooled one: 0.627
+  (hiseqx-err1344066 for ERR1451383), 0.640, 0.662 and 0.653, against
+  0.642–0.707; for ERR1391648 it is further (0.921 against 0.906).
+
+**HiSeq 2000 runs.** Three Illumina Platinum Genomes runs are fitted singly
+and pooled: ERR194147, ERR194159 and ERR194160 (PRJEB3381, Illumina
+Cambridge, 2×101, nominal insert 300). They were submitted as
+coordinate-sorted BAM, so their ENA FASTQ start with chrM; 200,000 pairs of
+each are taken from windows spread evenly over the run's paired SRA spots
+(`illumina_sample_sra.sh`, `fastq-dump -N/-X`). They write at most Q34 in
+cycles 1–3, Q37 to cycle 8 and Q39 to cycle 13, and never Q41 past about
+cycle 90; the thresholds carry the caps. Held out: the Platinum runs
+ERR194161, ERR194146 and ERR194158, and ERR1019034 (PRJEB9586, SGDP,
+Harvard Medical School, 2×100, also sampled from SRA), whose pipeline
+writes Q2 over the end of 12–17 % of reads (mostly called bases: CASAVA's
+read-segment quality indicator), which no profile models.
+
+Pair classifier, profile × run (`results/heldout-hiseq2000/profile_matrix.tsv`;
+own run in bold):
+
+| Profile | ERR194147 | ERR194159 | ERR194160 | ERR194161 | ERR194146 | ERR194158 | ERR1019034 |
 |---|---|---|---|---|---|---|---|
-| hiseqx-err1289419 | **0.864** | 0.852 | 0.907 | 0.919 | 0.875 | 0.894 | 0.933 |
-| hiseqx-err1407995 | 0.881 | **0.858** | 0.923 | 0.936 | 0.888 | 0.913 | 0.947 |
-| hiseqx-err1344066 | 0.857 | 0.852 | **0.890** | 0.900 | 0.868 | 0.883 | 0.917 |
-| hiseqx-pooled | **0.863** | **0.846** | **0.903** | 0.916 | 0.872 | 0.893 | 0.930 |
+| hiseq2000-err194147 | **0.598** | 0.662 | 0.653 | 0.648 | 0.684 | 0.670 | 0.855 |
+| hiseq2000-err194159 | 0.693 | **0.644** | 0.689 | 0.696 | 0.693 | 0.694 | 0.849 |
+| hiseq2000-err194160 | 0.661 | 0.668 | **0.627** | 0.664 | 0.700 | 0.675 | 0.863 |
+| hiseq2000-pooled | **0.621** | **0.630** | **0.631** | 0.633 | 0.677 | 0.643 | 0.852 |
 
-Real run vs real run: 0.572–0.766, median 0.639.
+Real run vs real run: 0.584–0.672 between the Platinum runs (median 0.631),
+0.803–0.824 against ERR1019034; 0.647 over all 21 pairs.
 
-**Verdict: no profile is accepted.**
-- Against their own runs the profiles score 0.858–0.890 (NovaSeq profiles:
-  0.551–0.583).
-- Against the held-out runs the pooled profile's medians are 0.754 (read-1
-  quality), 0.863 (read-2 quality) and 0.905 (pair), outside the real-run
-  spread (0.610, 0.588, 0.639).
+**Verdict (HiSeq 2000).**
+- Each profile is closest to its own run: pair 0.598–0.644 (read-1 quality
+  0.537–0.584), further than the NovaSeq profiles from theirs (0.551–0.583).
+- Against the never-fitted Platinum runs `hiseq2000-pooled` scores 0.633
+  (ERR194161) and 0.643 (ERR194158), within the other Platinum runs' scores
+  against them (0.584–0.668 and 0.618–0.672), and 0.677 (ERR194146), 0.005
+  above theirs (0.642–0.672; the classifier's SE is 0.0045). Over the four
+  held-out runs its medians are 0.627 (read-1 quality), 0.594 (read-2
+  quality) and 0.660 (pair), at the real-run medians (0.626, 0.587, 0.647)
+  rather than below them as `novaseq6000-pooled`'s are.
+- Against ERR1019034 it scores 0.852, outside the real runs' 0.803–0.824:
+  no profile has that pipeline's Q2 tails.
+- Choosing the profile nearest a held-out run in mean quality
+  (`profile_matching.tsv`) picks the pooled one for ERR194161 and
+  hiseq2000-err194159 for the others, which scores 0.693 and 0.694 against
+  ERR194146 and ERR194158 (pooled: 0.677 and 0.643) and 0.849 against
+  ERR1019034 (0.852): use `hiseq2000-pooled` for runs no profile was fitted
+  to.
 
-**What separates generated from real.** Mean quality and the Q30 fraction
-match. The read classes multiply per-cycle lower-bin curves and are capped at
-0.98. HiSeq X read 2 is 40–82 % lower-bin calls in late cycles, so the classes
-saturate:
-- ERR1407995 read 2, cycles 121–150: 0.530 vs 0.606 measured; cycle 151: 0.572
-  vs 0.821.
-- Q<20 runs at the end of read 2: 0.289 vs 0.767.
-- Generated qualities change more often along the read (read 2: 0.428 vs
-  0.387).
+**What separates generated from real.** Real HiSeq X reads 2 have more,
+shorter runs of calls below Q20 than generated ones (3.9–4.4 runs per 100
+bases against 3.5–4.0, the largest effect in every single-run profile's
+pair classifier), and generated read-2 A and T calls are 0.3–0.4 better.
+Generated HiSeq 2000 reads vary more within a read than real ones (read 2
+SD of quality 4.13–4.22 against 3.83–3.87, the largest effect in every
+profile's pair classifier),
+and hiseq2000-pooled's reads 1 have the pooled runs' no-call tails (0.08 %
+N) where a single run may have far fewer (ERR194147: 0.002 %). Mean quality
+and the Q30 fraction match (hiseq2000-pooled read 1 36.71 and 93.5 %
+against 36.74 and 93.6 % in its pooled runs).
 
-**Measurement build.** The scores were measured with the profiles registered
-and output allowed above Q41; neither change is in the repository
-(`results/heldout-hiseqx/run.tsv`).
-
-**Indel errors where mates overlap** (`results/indels-hiseqx/`, 1,000,000
-pairs per run). Only 0.9–2.8 % of pairs overlap, because the inserts are long.
-The pool of 3,000,000 pairs (51,926 overlapping) has:
-- insertions 5.4e-6 per base (95 % 3.1–8.8e-6, 16 events);
-- deletions 6.8e-6 per base (95 % 4.1–10.4e-6, 20 events).
-
-Within its wide intervals this matches the NovaSeq pool.
+**Indel errors where mates overlap** (`results/indels-hiseqx/`,
+`results/indels-hiseq2000/`). HiSeq X: only 0.9–2.8 % of pairs overlap,
+because the inserts are long; the pool of 3,000,000 pairs (51,926
+overlapping) has insertions 5.4e-6 per base (95 % 3.1–8.8e-6, 16 events) and
+deletions 6.8e-6 (4.1–10.4e-6, 20 events). HiSeq 2000: the pool of 69,473
+overlapping pairs has insertions 5.35e-6 (3.35–8.10e-6, 22 events) and
+deletions 1.19e-5 (8.8e-6–1.58e-5, 49 events). HiSeq X's rates match the
+NovaSeq pool's within their wide intervals; HiSeq 2000's deletions are 1.6
+times the NovaSeq pool's (7.5e-6, 6.5–8.7e-6). The indel model is the NovaSeq one, its shape
+fitted to each instrument's pool and its rates scaled to each run.
 
 **Limitations.**
-- One centre and one project, all from 2015–2016.
-- The held-out runs use the same software as the fitted ones.
-
-The model changes needed to fit these runs are listed in #39.
+- One centre and project for each instrument's fitted runs: HGDP's, from
+  2015–2016, and the Platinum Genomes', from 2012. One held-out run of each
+  instrument is from another centre.
+- The latent profiles have none of the NovaSeq profiles' further effects
+  (homopolymer, GC quality, channel strengths, library GC bias, read-through
+  and read-2 failures).
+- Reads are `read_length` long (the configs' 150; the HiSeq 2000 runs are
+  101 cycles): longer reads than the runs' take the last cycle's thresholds
+  and are not validated. Reads are named as NovaSeq 6000 names them (#53).
 
 **Indel errors (#30).** Measured where the two mates of a proper pair
 overlap: an indel in one mate only, after left-normalisation, is a sequencing
@@ -958,7 +1065,7 @@ their gene's reads.
 | Naive Bayes classifier | yes | null and GC-skew calibration | real vs synthetic accuracy |
 | HMM sequence model | yes | unit tests | resemblance to real sequence |
 | Structured coalescent presets | yes | literature F_ST ranges, π ordering (calibrated) | LD, admixture, other populations |
-| Illumina qualities and errors | fixed quality ramp, no errors | — | everything |
+| Illumina qualities and errors | run profiles: NovaSeq 6000 (read classes), HiSeq X Ten and HiSeq 2000 (latent model) | fitted runs and never-fitted runs of each instrument (classifiers, calibration statistics, indel errors where mates overlap) | other instruments and software; HiSeq read names and lengths (#53) |
 | ONT error and quality model | yes | parameter round trip | real basecalls |
 | Raw signal | yes | BLOW5 format (slow5tools, blue-crab); Dorado identity against squigulator; gap to real reads attributed (composition, level table, level model) | DNA identity ~6.8 points below real; RNA004 ~25 points below real |
 | cDNA transcriptome | yes | Bambu counts and novel-isoform discovery | real cDNA libraries |
