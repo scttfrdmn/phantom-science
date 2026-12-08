@@ -1,0 +1,2 @@
+read	chrom	pos	mate	op	bases	class	copies	size	cycle	quals
+HX6_18650:1:1211:2392:9994#4	chr20	3850885	1	D	C	hp	1	1	63	11,22

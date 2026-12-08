@@ -1,0 +1,12 @@
+key	value
+source	ENA ERR1289419, 200000 read pairs from windows of the submitted CRAM (illumina_sample_cram.sh; HiSeq X Ten, PAIRED WGS, nominal insert 416)
+reads_per_mate	200000
+reads_md5	198f7b16e67d55dc477f403dec160dc3,f2ef84e97cd8140f72594612f35e2d85
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+python	Python 3.15.2
+model	latent
+numpy	2.5.5
+date	2026-12-08

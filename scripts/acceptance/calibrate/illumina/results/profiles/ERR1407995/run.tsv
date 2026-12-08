@@ -1,0 +1,12 @@
+key	value
+source	ENA ERR1407995, 200000 read pairs from windows of the submitted CRAM (illumina_sample_cram.sh; HiSeq X Ten, PAIRED WGS, nominal insert 427)
+reads_per_mate	200000
+reads_md5	cf60d2e1bd7988d5d8f7913af3f8150c,b8caa358adab46bb3fac9801b6e529d6
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+python	Python 3.15.2
+model	latent
+numpy	2.5.5
+date	2026-12-08

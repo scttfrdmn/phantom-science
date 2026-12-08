@@ -10,6 +10,21 @@ package illumina
 // size of its library. Profiles are named for the instrument and the run's
 // accession.
 //
+// The HiSeq X Ten profiles (#39: hiseqx-pooled, hiseqx-err1289419,
+// hiseqx-err1407995, hiseqx-err1344066), fitted to HGDP runs (PRJEB6463)
+// by the same pipeline with MODEL=latent, use the latent quality model
+// (latent.go) instead of read classes: their runs' eight values (Q0, Q7,
+// Q11, Q22, Q27, Q32, Q37, Q42) and the way their quality wanders along a
+// read are beyond the binned model's classes. Their pairs were taken from
+// windows over the autosomes of each run's submitted CRAM
+// (illumina_sample_cram.sh), whose ENA FASTQ are in coordinate order. They
+// have the substitution model and insert sizes of their runs and indel
+// errors fitted to them where the mates overlap
+// (results/indels-hiseqx, profile_indels_hiseqx.go; the NovaSeq profiles'
+// closed-loop recovery factor was not measured for them), and none of the
+// NovaSeq profiles' further effects (GC bias, read-through, read-2
+// failures, channels, homopolymers, read names).
+//
 // A pooled profile (#36, novaseq6000-pooled) is fitted by the same
 // pipeline to equal numbers of read pairs of several runs together
 // (illumina_calibrate.sh with several runs in ACCESSION): it aims at the
@@ -136,8 +151,13 @@ type Profile struct {
 // unset, the insert size is lognormal 455 ± 100).
 const DefaultProfile = "novaseq6000-pooled"
 
-// profiles lists the fitted profiles, the default first.
-var profiles = []*Profile{&profilePOOLED, &profileDRR394916, &profileDRR276626, &profileERR15600747}
+// profiles lists the fitted profiles, the default first: the NovaSeq 6000
+// profiles of the binned model, then the HiSeq X Ten profiles of the latent
+// model (#39).
+var profiles = []*Profile{
+	&profilePOOLED, &profileDRR394916, &profileDRR276626, &profileERR15600747,
+	&profileHISEQXPOOLED, &profileERR1289419, &profileERR1407995, &profileERR1344066,
+}
 
 // ProfileNames returns the names of the fitted profiles, the default first.
 func ProfileNames() []string {

@@ -1,0 +1,7 @@
+op	class	events
+I	hp	1
+I	str	1
+I	bg	0
+D	hp	5
+D	str	0
+D	bg	1

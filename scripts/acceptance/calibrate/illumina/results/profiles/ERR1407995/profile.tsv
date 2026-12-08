@@ -1,0 +1,10 @@
+key	value
+name	hiseqx-err1407995
+accession	ERR1407995
+study	PRJEB6463
+instrument	HiSeq X Ten
+center	Wellcome Sanger Institute;SC
+library	HiSeqX PCR free
+sampling	the pairs of 100 windows of 2000 pairs over chr1-22 of the run's submitted CRAM (illumina_sample_cram.sh; sampling_ERR1407995.tsv)
+pairs	200000
+results	scripts/acceptance/calibrate/illumina/results/profiles/ERR1407995

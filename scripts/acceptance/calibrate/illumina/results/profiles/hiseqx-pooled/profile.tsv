@@ -1,0 +1,12 @@
+key	value
+name	hiseqx-pooled
+accession	ERR1289419,ERR1407995,ERR1344066
+study	PRJEB6463,PRJEB6463,PRJEB6463
+instrument	HiSeq X Ten
+center	several (profile_runs.tsv)
+library	several (profile_runs.tsv)
+id	hiseqxpooled
+pairs_per_run	200000
+sampling	the pairs of 100 windows of 2000 pairs over chr1-22 of each run's submitted CRAM (illumina_sample_cram.sh; sampling_ACCESSION.tsv)
+pairs	600000
+results	scripts/acceptance/calibrate/illumina/results/profiles/hiseqx-pooled

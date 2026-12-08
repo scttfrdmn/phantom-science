@@ -1,0 +1,4 @@
+accession	study	instrument	center	library	nominal_insert	read_length	pairs	md5_r1	md5_r2
+ERR1289419	PRJEB6463	HiSeq X Ten	Wellcome Sanger Institute;SC	HiSeqX PCR free	416	151	200000	198f7b16e67d55dc477f403dec160dc3	f2ef84e97cd8140f72594612f35e2d85
+ERR1407995	PRJEB6463	HiSeq X Ten	Wellcome Sanger Institute;SC	HiSeqX PCR free	427	151	200000	cf60d2e1bd7988d5d8f7913af3f8150c	b8caa358adab46bb3fac9801b6e529d6
+ERR1344066	PRJEB6463	HiSeq X Ten	Wellcome Sanger Institute;SC	HiSeqX PCR free	426	151	200000	10e4a351d6550da60bdff2d7ceee665d	05cebe93a815a869b6e68e225ba45c64

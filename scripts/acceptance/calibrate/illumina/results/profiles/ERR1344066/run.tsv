@@ -1,0 +1,12 @@
+key	value
+source	ENA ERR1344066, 200000 read pairs from windows of the submitted CRAM (illumina_sample_cram.sh; HiSeq X Ten, PAIRED WGS, nominal insert 426)
+reads_per_mate	200000
+reads_md5	10e4a351d6550da60bdff2d7ceee665d,05cebe93a815a869b6e68e225ba45c64
+reference	hg38.primary.fa
+reference_sequences	24
+aligner	minimap2 2.31-r1302 (-ax sr --MD)
+samtools	samtools 1.25
+python	Python 3.15.2
+model	latent
+numpy	2.5.5
+date	2026-12-08
