@@ -363,6 +363,11 @@ the other real runs' scores against them (`results/heldout-hiseq2000/`):
 | ERR194146 | 0.677 | 0.642–0.672 |
 | ERR1019034 (SGDP, another pipeline) | 0.852 | 0.803–0.824 |
 
+ERR1019034's software marks the poor end of 12–17 % of reads with Q2
+(CASAVA's read-segment quality control indicator), which the Platinum runs
+do not have; the profiles do not model it (#54), so the acceptance holds
+against the held-out runs of the fitted runs' pipeline.
+
 And of `hiseqx-pooled` (`results/heldout-hiseqx/`, which replaces the
 binned profiles' results of 0.18.0):
 

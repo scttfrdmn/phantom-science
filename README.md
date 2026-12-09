@@ -183,8 +183,10 @@ on `main` but not in a tagged release yet.
   their spread for two, 0.005 above it for ERR194146); against a run of
   another pipeline (SGDP ERR1019034, whose software marks the ends of
   12–17 % of reads with Q2) it scores 0.852, outside its real runs'
-  0.803–0.824. Generated HiSeq 2000 reads vary more along a read than real
-  ones (read-2 SD of quality 4.1–4.2 against 3.8–3.9).
+  0.803–0.824: that mark comes from the centre's software, not the
+  instrument, and is not modelled (#54). Generated HiSeq 2000 reads vary
+  more along a read than real ones (read-2 SD of quality 4.1–4.2 against
+  3.8–3.9).
   These profiles have errors and indel errors at their runs' rates but none
   of the NovaSeq profiles' further effects (homopolymer, GC quality,
   channels, library GC bias, read-through); their reads are named as

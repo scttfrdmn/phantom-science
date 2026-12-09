@@ -261,8 +261,14 @@ Real run vs real run: 0.584–0.672 between the Platinum runs (median 0.631),
   held-out runs its medians are 0.627 (read-1 quality), 0.594 (read-2
   quality) and 0.660 (pair), at the real-run medians (0.626, 0.587, 0.647)
   rather than below them as `novaseq6000-pooled`'s are.
-- Against ERR1019034 it scores 0.852, outside the real runs' 0.803–0.824:
-  no profile has that pipeline's Q2 tails.
+- Against ERR1019034 it scores 0.852, outside the real runs' 0.803–0.824.
+  The cause is that centre's software, not the instrument: CASAVA's
+  read-segment quality control indicator writes Q2 over the poor end of
+  12–17 % of its reads, mostly over called bases, and the Platinum runs
+  have no such mark. The acceptance (#43) is therefore met against the
+  held-out runs of the fitted runs' pipeline, not against this one; the
+  mark is #54, an option off by default, because it belongs to a pipeline
+  and not to an instrument profile.
 - Choosing the profile nearest a held-out run in mean quality
   (`profile_matching.tsv`) picks the pooled one for ERR194161 and
   hiseq2000-err194159 for the others, which scores 0.693 and 0.694 against
@@ -296,7 +302,10 @@ fitted to each instrument's pool and its rates scaled to each run.
 **Limitations.**
 - One centre and project for each instrument's fitted runs: HGDP's, from
   2015–2016, and the Platinum Genomes', from 2012. One held-out run of each
-  instrument is from another centre.
+  instrument is from another centre; differences between pipelines are
+  larger than a profile's own error (every HGDP run scores 0.88–0.92
+  against Duke-NUS's ERR1391648), and CASAVA's Q2 mark is not modelled
+  (#54).
 - The latent profiles have none of the NovaSeq profiles' further effects
   (homopolymer, GC quality, channel strengths, library GC bias, read-through
   and read-2 failures).
@@ -1065,7 +1074,7 @@ their gene's reads.
 | Naive Bayes classifier | yes | null and GC-skew calibration | real vs synthetic accuracy |
 | HMM sequence model | yes | unit tests | resemblance to real sequence |
 | Structured coalescent presets | yes | literature F_ST ranges, π ordering (calibrated) | LD, admixture, other populations |
-| Illumina qualities and errors | run profiles: NovaSeq 6000 (read classes), HiSeq X Ten and HiSeq 2000 (latent model) | fitted runs and never-fitted runs of each instrument (classifiers, calibration statistics, indel errors where mates overlap) | other instruments and software; HiSeq read names and lengths (#53) |
+| Illumina qualities and errors | run profiles: NovaSeq 6000 (read classes), HiSeq X Ten and HiSeq 2000 (latent model) | fitted runs and never-fitted runs of each instrument (classifiers, calibration statistics, indel errors where mates overlap) | other instruments and software; HiSeq read names and lengths (#53); CASAVA's Q2 mark (#54) |
 | ONT error and quality model | yes | parameter round trip | real basecalls |
 | Raw signal | yes | BLOW5 format (slow5tools, blue-crab); Dorado identity against squigulator; gap to real reads attributed (composition, level table, level model) | DNA identity ~6.8 points below real; RNA004 ~25 points below real |
 | cDNA transcriptome | yes | Bambu counts and novel-isoform discovery | real cDNA libraries |
